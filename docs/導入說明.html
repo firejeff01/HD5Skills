@@ -263,7 +263,9 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
   <h3>導入時</h3>
   <ul>
     <li><strong>導入產出的檔案要進版控。</strong>如果 <code>.gitignore</code> 忽略了 <code>AGENTS.md</code>、<code>CLAUDE.md</code> 或 <code>.claude/</code>，檢查腳本會擋下，並告訴你是哪個 <code>.gitignore</code> 的第幾行。拿掉之後要通知同事：他們電腦上如果有自己的同名檔，pull 會被擋，要先改名或刪掉。</li>
-    <li><strong>在子資料夾啟動時，規則可能疊兩份。</strong>Codex 會從 repo 根目錄一路讀每一層的 AGENTS.md，Claude 也會讀上層的 CLAUDE.md。AI 會建議把 repo 根目錄那份縮成一行轉向，改之前會先問你。另外也檢查一下，自己電腦上有沒有沒進版控的個人 <code>AGENTS.md</code>／<code>CLAUDE.md</code>，有的話裡面的舊規則會跟新的衝突。</li>
+    <li><strong>在子資料夾啟動時，規則可能疊兩份。</strong>Codex 會從 repo 根目錄一路讀每一層的 AGENTS.md，Claude 也會讀上層的 CLAUDE.md。AI 會建議把 repo 根目錄那份縮成一行轉向，改之前會先問你。</li>
+    <li><strong>沒進版控的個人入口檔會跟新規則疊在一起。</strong>被 <code>.gitignore</code> 忽略或沒 commit 的 <code>AGENTS.md</code>／<code>AGENTS.override.md</code>／<code>CLAUDE.md</code> 只在你這台電腦、這個資料夾裡，裡面的舊規則（例如指派已經不存在的代理）會跟新的 AGENTS.md 一起被讀進去。導入掃描會標出哪些是個人檔，也會掃<strong>同一個 repo 的其他 worktree</strong>（每個 worktree 各有自己的個人檔），列成一題問你：規則要搬進 AGENTS.md 還是作廢、檔案要不要刪。檢查腳本之後在任何一個 worktree 跑，看到專案資料夾上層的入口檔、或底下沒進版控的入口檔，都會警告（不擋）。<code>CLAUDE.local.md</code> 本來就是個人設定，不算。</li>
+    <li><strong>導入結束前會建代理檔的比對基準。</strong>專案原本就有的代理檔（例如自己寫的 <code>sa-expert.md</code>），安裝時不會覆蓋，也不會記基準。AI 把它們跟範本對齊、你同意後，會跑 <code>install.ps1 … -Update -AcceptAgents all</code> 記下目前的範本版本。少了這一步，之後第一次 <code>-Update</code> 就分不出哪些是範本新加的節、哪些是你用別的標題寫的同一件事。檢查腳本看到沒有基準會警告。<code>AI_Service/onboard/agent-base/</code> 要跟著 commit。</li>
     <li><strong>導入後請人看一遍 <code>AGENTS.md</code>。</strong>它是之後 AI 的規則來源。標「🟨 待補」的是 AI 問了你也答不出來的事，之後知道了再補。</li>
     <li><strong>代理檔裡的關鍵規則不能只寫「見某份文件」。</strong>子代理實測很少主動去讀 skills，重要規則要直接寫在 <code>.claude/agents/</code> 的本文裡。</li>
   </ul>
