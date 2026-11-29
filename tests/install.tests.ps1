@@ -122,6 +122,21 @@ $wfo.branches.develop = 'main'; $wfo.branches.workBranchPrefix = 'feature/'
 $o = & node $chk --project $p 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { Write-Host $o }
 Check '產物齊 ⇒ check-onboard 合格' ($LASTEXITCODE -eq 0 -and $o -match '合格')
+Check '全新安裝（代理都是 install 建的）⇒ 已有比對基準、不警告' ($o -notmatch '沒有三方比對基準')
+
+Write-Host '--- 導入前就有的代理：install 不存基準 ⇒ check-onboard 警告 ⇒ -Update -AcceptAgents all 建基準 ---'
+$r6 = New-Repo; New-Item -ItemType Directory -Force (Join-Path $r6 '.claude/agents') | Out-Null
+$saOwn = "---`nname: sa-expert`n---`n`n你是專案自己的 SA。`n`n## 小問題模式（專案自己的寫法）`n`n- 專案規則`n"
+[IO.File]::WriteAllText((Join-Path $r6 '.claude/agents/sa-expert.md'), $saOwn, [Text.UTF8Encoding]::new($false))
+$x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r6, '-SkipTests')
+$o = & node $chk --project $r6 2>&1 | Out-String
+Check '🔴 導入前就有的 sa-expert ⇒ 沒有基準、check-onboard 警告並給 -AcceptAgents all' ($o -match '代理 sa-expert 沒有三方比對基準' -and $o -match '-AcceptAgents all' -and $o -notmatch '代理[^\r\n]*pm-expert[^\r\n]*沒有三方比對基準')
+$x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r6, '-Update', '-AcceptAgents', 'all', '-SkipTests')
+$o = & node $chk --project $r6 2>&1 | Out-String
+Check '-Update -AcceptAgents all ⇒ 建了基準、不再警告、sa-expert.md 不動' ($x.Code -eq 0 -and $o -notmatch '沒有三方比對基準' -and [IO.File]::ReadAllText((Join-Path $r6 '.claude/agents/sa-expert.md')) -ceq $saOwn)
+$x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r6, '-Update', '-SkipTests')
+Check '建了基準之後再 -Update ⇒ 專案自己寫的同義節不會被補上範本的節（沒有衝突）' ($x.Out -match '待合併衝突 0 節' -and [IO.File]::ReadAllText((Join-Path $r6 '.claude/agents/sa-expert.md')) -ceq $saOwn)
+Remove-Item -LiteralPath $r6 -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host '--- -Update：已導入的專案只更新套件的檔（11-23 使用者拍板）---'
 function SameBytes($a, $b) { (Test-Path -LiteralPath $a) -and (Test-Path -LiteralPath $b) -and [Linq.Enumerable]::SequenceEqual([byte[]][IO.File]::ReadAllBytes($a), [byte[]][IO.File]::ReadAllBytes($b)) }

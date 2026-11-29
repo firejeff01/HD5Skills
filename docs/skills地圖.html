@@ -131,7 +131,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
     <dl><dt>誰用</dt><dd>主對話，每個專案導入一次；套件 <code>-Update</code> 後合併代理檔的衝突</dd>
     <dt>怎麼叫</dt><dd><span class="say">導入工作流</span><span class="say">掃描專案架構</span><span class="say">更新代理</span></dd>
     <dt>產出</dt><dd><code>AGENTS.md</code>、<code>CLAUDE.md</code>、<code>.claude/agents/</code>、<code>.claude/workflow.json</code>、功能地圖骨架、<code>AI_Service/onboard/</code> 導入紀錄</dd>
-    <dt>把關</dt><dd><code>check-onboard.mjs</code>：分支沒問、還有待問題、規則沒有去向、產物被 .gitignore 忽略都會擋</dd></dl></article>
+    <dt>把關</dt><dd><code>check-onboard.mjs</code>：分支沒問、還有待問題、規則沒有去向、產物被 .gitignore 忽略都會擋；會跟專案規則疊載的個人舊入口檔（上層的、底下沒進版控的）、代理檔沒有三方比對基準只警告。掃描也會列出其他 worktree 的個人入口檔</dd></dl></article>
 
   <article class="sk p1" id="hd5-workflow"><div class="head"><h3>hd5-workflow</h3><span class="tag">全程</span><span class="tag auto">自動</span></div>
     <p class="one">流程總綱：接到需求就判定路線（四角色／PM 端已完成／小問題），照路線派角色、過關卡、結案。</p>
@@ -239,7 +239,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
     <tr><td>退回總帳</td><td><code>check-rework-ledger.mjs</code></td><td>改待驗收、驗收完成、上傳結案報告（工單閘自動跑）</td><td>退回沒記進 rework-log、5.1 和總帳列數對不上、小問題寫了「逃逸：是」卻沒在總帳記「上線」那一列</td></tr>
     <tr><td>密鑰掃描</td><td><code>check-secrets.mjs</code></td><td>送獨立驗收前；改待驗收時工單閘自動再跑；選裝 pre-commit 時每次 commit 前</td><td>diff 新增的行裡有私鑰、雲端金鑰、權杖、寫死的密碼或連線字串密碼（只印遮罩後的片段）</td></tr>
     <tr><td>守衛對帳</td><td><code>check-guard-refs.mjs</code></td><td>每次跑守衛、新增 🔴 規則時</td><td>🔴 規則沒有標「（守衛：…）」</td></tr>
-    <tr><td>導入把關</td><td><code>check-onboard.mjs</code>（在 hd5-onboard）</td><td>導入結束時</td><td>分支沒問、有待問題、舊規則沒有去向、產物被 .gitignore 忽略</td></tr>
+    <tr><td>導入把關</td><td><code>check-onboard.mjs</code>（在 hd5-onboard）</td><td>導入結束時</td><td>分支沒問、有待問題、舊規則沒有去向、產物被 .gitignore 忽略（擋）；疊載的個人舊入口檔、代理沒有比對基準（警告）</td></tr>
     <tr><td>工單閘</td><td><code>workitem/_acceptance-gate.ps1</code></td><td>改「待驗收」、上傳結案報告前</td><td>缺獨立驗收結果、缺站上關卡報告、功能地圖不合格、Pass 沒證據、審過的 diff 裡有疑似密鑰</td></tr>
   </tbody>
 </table></div>

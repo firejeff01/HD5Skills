@@ -24,6 +24,9 @@
 `hd5-onboard` 會：掃描專案 → 讀懂架構 → 一題一題問你掃描推不出來的事 → 產生
 `AGENTS.md`（Claude 與 Codex 共用的主檔）、`CLAUDE.md`（第一行 `@AGENTS.md`，只放 Claude 專屬）、實作代理（含本專案技術架構重點）、
 `.claude/workflow.json`、功能地圖骨架 → 用 `check-onboard.mjs` 把關。
+掃描會標出沒進版控的個人入口檔（含同一個 repo 其他 worktree 裡的），問你規則搬不搬、檔刪不刪；
+`check-onboard.mjs` 在任何 worktree 看到會跟專案規則疊載的舊 `AGENTS.md`／`CLAUDE.md` 也會警告。
+導入改完代理檔後跑一次 `install.ps1 … -Update -AcceptAgents all` 建三方比對基準（導入前就有的代理 install 不會存基準；沒建的話第一次 `-Update` 分不出範本新加的節與專案改寫的同義節，check-onboard 會警告）。
 
 ## 之後更新套件
 

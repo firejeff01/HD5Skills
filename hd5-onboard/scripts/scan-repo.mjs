@@ -8,6 +8,7 @@ import { join, relative, extname, basename, dirname, resolve, posix } from 'node
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
+import { gitEntryStates, ENTRY_FILE_RE } from './check-onboard.mjs'
 
 const SKIP = new Set(['node_modules', '.git', 'bin', 'obj', 'dist', 'build', 'out', 'target', 'vendor', '.venv', 'venv', '__pycache__',
   '.next', '.nuxt', 'coverage', 'TestResults', '.vs', '.idea', '.vscode', 'wwwroot', 'AI_Service', '.claude', '.agents'])
@@ -380,18 +381,30 @@ export function scan(root, projectDir = '') {
     else if (pp && existsSync(pp)) out.docs[d] = d === 'docs' ? 'dir' : `${readText(pp).split(/\r?\n/).length} 行（專案資料夾）`
   }
   // 既有的 AI 入口檔：repo 根往下 3 層內所有 CLAUDE.md／AGENTS.md（11-23 實測：只看根會漏掉 IMOCore/AI_Service/AGENTS.md 這份最詳細的）
-  out.aiDocs = []
-  const findAi = (dir, depth) => {
-    if (depth > 3) return
-    let es; try { es = readdirSync(dir, { withFileTypes: true }) } catch { return }
+  // 標出版控狀態：被 git 忽略／沒進版控的是個人檔，別的 worktree、別人的 clone 沒有（11-28 導入實測）；AGENTS.override.md（Codex）也算
+  const findAi = (base, dir = base, depth = 0, acc = []) => {
+    if (depth > 3) return acc
+    let es; try { es = readdirSync(dir, { withFileTypes: true }) } catch { return acc }
     for (const e of es) {
       const p = join(dir, e.name)
-      if (e.isDirectory()) { if (isNestedRepo(p)) continue; if (!SKIP.has(e.name) || e.name === 'AI_Service') { if (!e.name.startsWith('.') || e.name === '.claude') findAi(p, depth + 1) } }
-      else if (/^(CLAUDE|AGENTS)\.md$/.test(e.name)) out.aiDocs.push({ file: relative(root, p).split('\\').join('/'), lines: readText(p).split(/\r?\n/).length })
+      if (e.isDirectory()) { if (isNestedRepo(p)) continue; if (!SKIP.has(e.name) || e.name === 'AI_Service') { if (!e.name.startsWith('.') || e.name === '.claude') findAi(base, p, depth + 1, acc) } }
+      else if (ENTRY_FILE_RE.test(e.name)) acc.push({ file: relative(base, p).split('\\').join('/'), lines: readText(p).split(/\r?\n/).length })
+    }
+    return acc
+  }
+  const isGit = !!git(root, ['rev-parse', '--is-inside-work-tree'])
+  const withState = (base, docs) => { if (!isGit) return docs; const st = gitEntryStates(base, docs.map(d => d.file)); return docs.map(d => ({ ...d, state: st.get(d.file) })) }
+  out.aiDocs = withState(root, findAi(root)).sort((a, b) => b.lines - a.lines)
+  // 其他 worktree 裡沒進版控的入口檔：每個 worktree 各自的個人檔，導入只在一份 checkout 做，不先列出來就會留著跟新的 AGENTS.md 疊載
+  out.otherWorktreeEntryFiles = []
+  if (isGit) {
+    const norm = p => resolve(p).replace(/\\/g, '/').toLowerCase()
+    const self = norm(git(root, ['rev-parse', '--show-toplevel']) || root)
+    for (const wt of git(root, ['worktree', 'list', '--porcelain']).split('\n').filter(l => l.startsWith('worktree ')).map(l => l.slice(9).trim())) {
+      if (norm(wt) === self || !existsSync(wt)) continue
+      for (const d of withState(wt, findAi(wt))) if (d.state !== '已進版控') out.otherWorktreeEntryFiles.push({ worktree: wt, ...d })
     }
   }
-  findAi(root, 0)
-  out.aiDocs.sort((a, b) => b.lines - a.lines)
   // 候選陷阱：測試碼裡出現連線字串 ⇒ 可能連共用資料庫（11-23 實測：IMOCore 最大的坑掃不出來）
   // 11-23 king_wu：用 Testcontainers 自起容器的被誤報成「連共用資料庫」⇒ 分三類：外部環境／Testcontainers／其他
   const dbTests = [], extTests = [], tcTests = []; let readN = 0
@@ -482,6 +495,8 @@ export function scan(root, projectDir = '') {
   if (out.tracker === 'unknown' || out.tracker === 'none') out.questions.push('工單系統：Azure DevOps，還是沒有工單系統（需求用文字建案）？')
   out.questions.push('有沒有「訊號字面意思是錯的」的已知坑（例：某個錯誤其實是檔案鎖、測試全綠其實少跑、某個函式名字像防護其實不做事）？')
   out.questions.push('哪些動作一定要人決定（部署正式環境、寫共用資料、對外通知…）？')
+  const personal = [...out.aiDocs.filter(d => d.state && d.state !== '已進版控').map(d => d.file), ...out.otherWorktreeEntryFiles.map(x => `${x.worktree}/${x.file}`)]
+  if (personal.length) out.questions.push(`個人入口檔（沒進版控，Codex／Claude 會跟新的 AGENTS.md 疊在一起讀）：${personal.slice(0, 8).join('、')}${personal.length > 8 ? ` 等 ${personal.length} 份` : ''}——裡面的規則要搬進 AGENTS.md（記進去向表）還是作廢？搬完這些檔要刪掉嗎（刪之前逐一確認）？`)
   return out
 }
 
@@ -498,7 +513,9 @@ export function toMarkdown(s) {
   L.push('', '## 路由／頁面線索（功能地圖骨架用）', ...Object.entries(s.routeHints).map(([k, v]) => `- ${k}：${v.count} 支，例 ${v.sample.slice(0, 3).join('、')}`))
   L.push('', '## 目錄（前 25）', ...Object.entries(s.dirs).map(([k, v]) => `- ${k}：${v}`))
   L.push('', '## 既有文件', ...Object.entries(s.docs).map(([k, v]) => `- ${k}：${v}`))
-  if (s.aiDocs?.length) L.push('', '## 既有 AI 入口檔（全部要併進新的 AGENTS.md，並寫進既有規則去向表）', ...s.aiDocs.map(d => `- ${d.file}：${d.lines} 行`))
+  if (s.aiDocs?.length) L.push('', '## 既有 AI 入口檔（全部要併進新的 AGENTS.md，並寫進既有規則去向表）', ...s.aiDocs.map(d => `- ${d.file}：${d.lines} 行${d.state && d.state !== '已進版控' ? `（${d.state}：個人檔，別的 worktree／clone 沒有）` : ''}`))
+  if (s.otherWorktreeEntryFiles?.length) L.push('', '## 其他 worktree 的入口檔（沒進版控；會跟新的 AGENTS.md 疊載，要問使用者規則搬不搬、檔刪不刪）',
+    ...s.otherWorktreeEntryFiles.map(x => `- ${x.worktree}：${x.file}（${x.state}，${x.lines} 行）`))
   if (s.datastores?.length) L.push('', '## 資料庫／基礎設施（證據）', ...s.datastores.map(d => `- ${d.name}：${d.evidence.join('、')}`))
   if (s.excluded?.length) L.push('', '## 自動降級（非產品）', '以下不算進後端根／前端根／框架／指令；判錯就請使用者指正。', ...s.excluded.map(e => `- ${e.path}：${e.reason}`))
   if (s.missingReferenced?.length) L.push('', '## 文件提到但不存在', ...s.missingReferenced.map(r => `- ${r.ref}（${r.evidence}）`))
@@ -647,6 +664,26 @@ export function selftest(scan = scanImpl, toMarkdown = toMarkdownImpl) {
   ok('🔴 Python behave 預設 features/ ⇒ 報；docs 不報', /py\/features\/j\.feature/.test(ev) && !/py\/docs/.test(ev))
   ev = bdd({ 'py2/pyproject.toml': '[project]\ndependencies = ["pytest-bdd"]\n', 'py2/tests/test_login.py': 'from pytest_bdd import scenarios\nscenarios("../specs")\n', 'py2/specs/l.feature': 'Feature: l', 'py2/pm/m.feature': 'Feature: m' })
   ok('🔴 pytest-bdd 的 scenarios("../specs")（相對測試檔）⇒ 報 specs/；pm 不報', /py2\/specs\/l\.feature/.test(ev) && !/py2\/pm/.test(ev))
+  // ── 入口檔疊載（任何用 worktree／個人入口檔的專案；11-28 導入實測：其他 worktree 根目錄有被 gitignore 的個人舊 AGENTS.md）──
+  {
+    const m = mkdtempSync(join(tmpdir(), 'hd5scan_wt_')), wt = mkdtempSync(join(tmpdir(), 'hd5scan_wt2_')); rmSync(wt, { recursive: true, force: true })
+    const G = (cwd, ...a) => execFileSync('git', ['-C', cwd, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const wm = (p, x) => { mkdirSync(dirname(join(m, p)), { recursive: true }); writeFileSync(join(m, p), x) }
+    G(m, 'init', '-q'); wm('AGENTS.md', '# 共用\n'); wm('.gitignore', '/CLAUDE.md\nAGENTS.override.md\n'); G(m, 'add', '.'); G(m, 'commit', '-qm', 'i')
+    wm('CLAUDE.md', '個人\n'); wm('app/AGENTS.override.md', '個人覆寫\n')
+    G(m, 'worktree', 'add', '-q', wt)
+    writeFileSync(join(wt, 'CLAUDE.md'), '舊\n'); mkdirSync(join(wt, 'app'), { recursive: true }); writeFileSync(join(wt, 'app', 'AGENTS.md'), '舊\n')
+    const sw = scan(m), st = Object.fromEntries((sw.aiDocs || []).map(d => [d.file, d.state]))
+    ok('🔴 既有 AI 入口檔標出 git 狀態（已進版控／被 git 忽略）；AGENTS.override.md 也算', st['AGENTS.md'] === '已進版控' && st['CLAUDE.md'] === '被 git 忽略' && st['app/AGENTS.override.md'] === '被 git 忽略')
+    const ow = (sw.otherWorktreeEntryFiles || []).map(x => `${x.file}:${x.state}`).sort().join('|')
+    ok('🔴 其他 worktree 裡沒進版控的入口檔 ⇒ 列出（進版控的 AGENTS.md 不列）', ow === 'CLAUDE.md:被 git 忽略|app/AGENTS.md:沒進版控' && (sw.otherWorktreeEntryFiles || []).every(x => x.worktree))
+    const md = toMarkdown(sw)
+    ok('scan.md 有「其他 worktree 的入口檔」一節、入口檔標「被 git 忽略」、要問使用者怎麼處理', /## 其他 worktree 的入口檔/.test(md) && /CLAUDE\.md：\d+ 行（被 git 忽略/.test(md) && sw.questions.some(q => /個人入口檔/.test(q)))
+    G(m, 'worktree', 'remove', '--force', wt); rmSync(join(m, 'CLAUDE.md')); rmSync(join(m, 'app'), { recursive: true })
+    const q = scan(m)
+    ok('沒有其他 worktree、也沒有個人入口檔 ⇒ 不列、不問', !(q.otherWorktreeEntryFiles || []).length && !q.questions.some(x => /個人入口檔/.test(x)))
+    rmSync(m, { recursive: true, force: true })
+  }
   console.log(fail ? `selftest FAILED: ${fail}` : 'selftest ALL PASSED'); return fail ? 1 : 0
 }
 

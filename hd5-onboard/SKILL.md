@@ -20,8 +20,12 @@ description: 把 HD5 工作流導入一個 repo（新專案或既有專案、任
 node <本 skill>/scripts/scan-repo.mjs --root <repo 根> [--project <專案資料夾>] --out AI_Service/onboard/scan.json --md AI_Service/onboard/scan.md
 ```
 
-掃描只給證據：語言、框架、建置／測試指令、CI、目錄、前後端分界、路由線索、既有 AI 入口檔（repo 根往下 3 層內所有 CLAUDE.md／AGENTS.md，
-子資料夾若自己是 git repo／worktree 會跳過）、分支模型、工單線索、候選陷阱、要問的題目。
+掃描只給證據：語言、框架、建置／測試指令、CI、目錄、前後端分界、路由線索、既有 AI 入口檔（repo 根往下 3 層內所有 CLAUDE.md／AGENTS.md／AGENTS.override.md，
+子資料夾若自己是 git repo／worktree 會跳過；每份標版控狀態）、其他 worktree 裡沒進版控的入口檔、分支模型、工單線索、候選陷阱、要問的題目。
+
+🔴 **沒進版控的入口檔（被 git 忽略、沒 commit）是個人檔**：只在那台電腦、那個資料夾，別的 worktree／clone 沒有，導入後卻會跟新的 AGENTS.md 疊在一起被讀
+（Codex 從 repo 根一路往下疊載每層 AGENTS.md；Claude 往上讀每層 CLAUDE.md）。導入只在一份 checkout 做，**其他 worktree 的個人檔不先處理就會一直留著**。
+掃描列出的每一份都要讀，規則照第 4 步寫進去向表；要不要刪由使用者決定（scan.md 的「要問使用者」有這一題）。（守衛：scan-repo.mjs 列出、check-onboard.mjs 警告）
 
 🔴 **掃描完第一件事：問使用者分支怎麼命名**（開發分支、工作分支前綴、測試／正式分支、AI 可以 push 哪些），用選擇題；
 建議選項的來源依序：`scan.json` 的 `git.branchHintsFromDocs`（掃描從 README／CONTRIBUTING 等文件抓到的分支命名，附出處）→ 掃到的實際分支；
@@ -33,7 +37,7 @@ node <本 skill>/scripts/scan-repo.mjs --root <repo 根> [--project <專案資�
 ## 2. 讀懂架構（你判斷）
 
 依 `scan.md` 挑著讀，不要整個 repo 讀過一遍：
-- 既有 AI 入口檔（`scan.md`「既有 AI 入口檔」**每一份**都要讀）、README、.cursorrules
+- 既有 AI 入口檔（`scan.md`「既有 AI 入口檔」與「其他 worktree 的入口檔」**每一份**都要讀）、README、.cursorrules
 - 每個專案描述檔（package.json、*.csproj、pyproject…）、CI 設定
 - 每一層挑 1～2 支代表檔：一支 API／控制器、一支頁面／元件、一支測試、資料存取層——看命名、分層、測試寫法、設定怎麼讀
 - 🔴 不讀 `appsettings*.json`、`.env` 這類含密碼的檔；要知道設定鍵名就用搜尋取單一鍵，不印值（守衛：無（讀哪支檔無法事先攔））
@@ -94,7 +98,8 @@ check-onboard 看到清單有表格列就要求去向表、且列數不少於清
 3. **`CLAUDE.md`**（`CLAUDE.md.tpl`）：第一行一定是 `@AGENTS.md`；只放 Claude 專屬（子代理、hook、瀏覽器工具、啟動位置）。
 4. **repo 根與專案資料夾不同時**：Codex 會從 repo 根一路載入每層的 AGENTS.md、Claude 也會讀上層的 CLAUDE.md——規則會疊兩份。
    repo 根原有的 CLAUDE.md／AGENTS.md 內容併進專案資料夾的 AGENTS.md 後，建議把 repo 根那兩份縮成「只放整個 repo 共用的規則，
-   或一行指向 `<專案資料夾>/AGENTS.md`」；**改之前問使用者**。repo 根的 CLAUDE.md 以 `templates/root-CLAUDE.md.tpl` 為底：
+   或一行指向 `<專案資料夾>/AGENTS.md`」；**改之前問使用者**。check-onboard 看到專案資料夾上層有入口檔（進版控的也算）、
+   或專案底下有沒進版控的入口檔，會警告「入口檔疊載」（不擋；`CLAUDE.local.md` 是個人設定，不算）。repo 根的 CLAUDE.md 以 `templates/root-CLAUDE.md.tpl` 為底：
    一定要寫「**必須在 `<專案資料夾>/` 啟動，否則停下請使用者重開**」——不要寫「先切到 `<專案資料夾>/`」：Claude Code 只在啟動時從啟動目錄載入
    `.claude/agents` 與 settings 的 hook，事後 `cd` 不補載，而 skills 照樣讀得到，所以要到派代理才會暴露，hook 整段沒生效也沒有訊號（11-24 試跑實例）。
    - **選配：repo 根的 SessionStart 警告**（建議開；問使用者）：把 `templates/root-settings.sessionstart.json` 的 `hooks.SessionStart`
@@ -119,6 +124,15 @@ check-onboard 看到清單有表格列就要求去向表、且列數不少於清
 
 ## 5. 把關
 
+代理檔改完、使用者同意後，先建三方比對基準（基準＝目前範本，專案檔不動）：
+
+```
+& <HD5Skills>/install.ps1 -RepoRoot <repo> [-ProjectDir <子資料夾>] -Update -AcceptAgents all
+```
+
+🔴 導入前就有的代理檔（例 專案原本的 sa-expert.md）install 不覆蓋、也不存基準；導入時你已經把它跟範本對齊，這時不建基準，
+第一次 `-Update` 就分不出「範本新加的節」和「專案用別的標題寫的同義節」，只能整批列衝突。check-onboard 看到代理沒有基準會警告。（守衛：check-onboard.mjs）
+
 ```
 node <本 skill>/scripts/check-onboard.mjs --project <專案資料夾>
 & ./AI_Service/hd5-tools/verify-map-check.ps1
@@ -133,9 +147,10 @@ node <本 skill>/scripts/check-onboard.mjs --project <專案資料夾>
 - 產生／修改了哪些檔
 - 架構摘要（3～6 行）與實作代理分工
 - 「已查證」題目清單（請使用者一次確認）、🟨 待補清單、既有文件衝突表、被新版推翻而沒搬的規則
+- 個人入口檔（含其他 worktree 的）各自怎麼處理：規則搬到哪、檔案刪了沒（沒刪的列出來，之後在那個 worktree 跑 check-onboard 會再警告）
 - 待建功能清單（功能地圖還沒建的）
 - 檢查結果（照實貼數字）
-- 下一步：commit（由使用者決定）、repo 根入口檔要不要縮、用 `hd5-workflow` 開第一張單
+- 下一步：commit（由使用者決定；`<aiService>/onboard/agent-base/` 要一起進版控）、repo 根入口檔要不要縮、用 `hd5-workflow` 開第一張單
 - 選配建議：問使用者要不要裝 commit 前的密鑰掃描（`install.ps1 -RepoRoot … [-ProjectDir …] -Update -InstallPreCommit`，由使用者自己跑；專案已有別的 pre-commit 時不會覆蓋，會印出要加的那一行）。沒有工單系統的專案特別建議裝，因為沒有工單閘替它再掃一次
 
 不要自己 commit 或 push。之後套件更新用 `install.ps1 -Update`（更新套件的 skills 與工具；代理檔以小節三方比對，見第 7 節）。

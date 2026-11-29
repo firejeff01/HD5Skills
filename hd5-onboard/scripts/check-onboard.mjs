@@ -15,6 +15,8 @@
 //   .gitignore              導入產物（AGENTS.md、CLAUDE.md、.claude/workflow.json、settings.json、agents/*.md、兩份 hd5-workflow SKILL.md、
 //                           paths.tools 底下的工具）被 git 忽略 ⇒ 擋，點名哪個 .gitignore 第幾行；已追蹤的檔不算；不是 git repo 就跳過
 //   Codex 角色              AGENTS.md 沒提到 .claude/agents（Codex 擔任角色時讀代理本文）⇒ 警告
+//   代理基準                pm／sa／qa 與 backend／frontend 實作代理在 <AI_Service>/onboard/agent-base/ 沒有基準 ⇒ 警告（導入完要 -Update -AcceptAgents all）
+//   入口檔疊載            專案資料夾上層（到 repo 根）有 AGENTS.md／AGENTS.override.md／CLAUDE.md，或底下有沒進版控的 ⇒ 警告（個人舊檔會跟新規則一起被讀）
 // 用法：node check-onboard.mjs --project <專案資料夾> [--json]；不合格 exit 1
 //       node check-onboard.mjs --selftest
 import { readFileSync, existsSync, readdirSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
@@ -97,6 +99,49 @@ export function gitIgnored(proj, rels) {
     out.push({ path, src: plain && sd === '.' ? 'repo 根的 .gitignore' : src, line, pattern, neg })
   }
   return out
+}
+// 會跟專案 AGENTS.md 疊在一起生效的入口檔（任何專案都可能有，11-28 導入實測）：
+//   Codex 從 repo 根一路往下疊載每層的 AGENTS.md／AGENTS.override.md；Claude 往上讀每層 CLAUDE.md、進子資料夾時讀那層的。
+//   上層（repo 根到專案資料夾之間）⇒ 一律列（進版控的也會疊）；專案底下 ⇒ 只列沒進版控的（進版控的多半是子模組自己的規則）。
+//   CLAUDE.local.md 本來就是個人檔，不列。回 [{ rel, where, state }]；不是 git repo 回 null
+const STACK_FILES = ['AGENTS.md', 'AGENTS.override.md', 'CLAUDE.md']
+export function strayEntryFiles(proj) {
+  let prefix, cdup
+  try {
+    const o = { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }
+    prefix = execFileSync('git', ['-C', proj, 'rev-parse', '--show-prefix'], o).trim().replace(/\/+$/, '')
+    cdup = execFileSync('git', ['-C', proj, 'rev-parse', '--show-cdup'], o).trim()
+  } catch { return null }
+  const top = resolve(proj, cdup || '.'), cand = []
+  const segs = prefix ? prefix.split('/') : []
+  for (let i = 0; i < segs.length; i++) {   // 上層：repo 根 … 專案資料夾的上一層
+    const d = segs.slice(0, i).join('/')
+    for (const f of STACK_FILES) { const rel = d ? `${d}/${f}` : f; if (existsSync(join(top, rel))) cand.push({ rel, where: '上層' }) }
+  }
+  let n = 0
+  const walk = (abs, rel, depth) => {   // 專案底下（不含專案資料夾本身的入口檔）
+    let es; try { es = readdirSync(abs, { withFileTypes: true }) } catch { return }
+    for (const e of es) {
+      if (n > 3000 || depth > 8) return
+      if (e.isDirectory()) {
+        if (/^(node_modules|\.git|bin|obj|dist|vendor|packages|\.venv|venv|target)$/.test(e.name)) continue
+        const sub = join(abs, e.name); if (existsSync(join(sub, '.git'))) continue   // 巢狀 repo／worktree 自己管
+        n++; walk(sub, rel ? `${rel}/${e.name}` : e.name, depth + 1)
+      } else if (depth > 0 && STACK_FILES.includes(e.name)) cand.push({ rel: `${rel}/${e.name}`, where: '底下' })
+    }
+  }
+  walk(proj, prefix, 0)
+  if (!cand.length) return []
+  const st = gitEntryStates(top, cand.map(c => c.rel))
+  return cand.map(c => ({ ...c, state: st.get(c.rel) })).filter(c => c.where === '上層' || c.state !== '已進版控')
+}
+export const ENTRY_FILE_RE = /^(AGENTS|AGENTS\.override|CLAUDE)\.md$/
+// 每個檔（相對 repo 根 top，/ 分隔）的版控狀態：已進版控／被 git 忽略／沒進版控（scan-repo 也用）
+export function gitEntryStates(top, rels) {
+  const run = a => String(spawnSync('git', ['-C', top, ...a], { input: rels.join('\0') + '\0', encoding: 'utf8' }).stdout || '').split('\0').filter(Boolean)
+  const tracked = rels.length ? new Set(run(['--literal-pathspecs', 'ls-files', '-z', '--', ...rels])) : new Set()
+  const ignored = rels.length ? new Set(run(['check-ignore', '-z', '--stdin'])) : new Set()   // check-ignore 不吃 literal pathspec
+  return new Map(rels.map(r => [r, tracked.has(r) ? '已進版控' : ignored.has(r) ? '被 git 忽略' : '沒進版控']))
 }
 // 導入產物清單（相對 proj）：入口檔、設定、代理、兩份流程 SKILL.md、paths.tools 底下的工具（腳本檔；PAT 之類本來就該忽略的 .txt 不算）
 function onboardArtifacts(proj, tools) {
@@ -200,6 +245,13 @@ export function check(proj) {
     warns.push('sa-expert.md 的流程要 SA 建功能地圖骨架（verify/features/），但「寫入路徑限制」沒有放行功能地圖資料夾：照範本補上「以及 <AI_Service>/verify/features/ 的功能骨架檔」')
   // 既有入口檔有備份 ⇒ 一定要有「既有規則去向表」：每條規則搬到 AGENTS.md 哪一節，或留在哪份文件（「一條都不能丟」的機械化）
   const ai2 = wf?.paths?.aiService || 'AI_Service'
+  // 代理檔三方比對基準（install.ps1 -Update 用）：導入前就有的代理 install 不覆蓋、也不存基準；導入改完就要建，
+  // 否則第一次 -Update 沒有基準，分不出「範本新加的節」和「專案用別的標題寫的同義節」（11-28 實測）。對應表同 install.ps1
+  const tplOf = { 'pm-expert': 'pm-expert.md', 'sa-expert': 'sa-expert.md', 'qa-expert': 'qa-expert.md' }
+  for (const i of wf?.implementers || []) { const tf = { backend: 'backend-expert.template.md', frontend: 'frontend-expert.template.md' }[i?.gateRole]; if (i?.agent && tf && !tplOf[i.agent]) tplOf[i.agent] = tf }
+  const baseDir = `${ai2}/onboard/agent-base`
+  const missBase = Object.entries(tplOf).filter(([a, tf]) => rd(`.claude/agents/${a}.md`) !== null && !existsSync(join(proj, baseDir, 'agents', `${a}.md`)) && !existsSync(join(proj, baseDir, 'templates', tf))).map(([a]) => a)
+  if (missBase.length) warns.push(`代理 ${missBase.join('、')} 沒有三方比對基準（${baseDir}/）：代理檔改完後跑 install.ps1 -RepoRoot … [-ProjectDir …] -Update -AcceptAgents all 建基準（基準＝目前範本、專案檔不動），之後 -Update 才分得出範本新加的節和專案改寫的節；基準要進版控`)
   // 沒有 AI 入口檔時，規則從 README／docs 等流程文件整理成 architecture.md 的「既有規則清單」——同樣要有去向表（11-23 導入實測漏擋）
   const backup = join(proj, ai2, 'onboard', 'backup')
   const listed = tableRows(sectionBody(rd(`${ai2}/onboard/architecture.md`), '既有規則清單')).length
@@ -239,6 +291,10 @@ export function check(proj) {
   const ign = gitIgnored(proj, onboardArtifacts(proj, wf?.paths?.tools))
   const byRule = new Map()
   for (const x of ign || []) { const k = `${x.src} 第 ${x.line} 行「${x.pattern}」`; if (!byRule.has(k)) byRule.set(k, []); byRule.get(k).push(x) }
+  // 疊載的入口檔：只警告（可能是刻意的 repo 共用規則；個人舊檔要使用者同意才刪）
+  for (const s of strayEntryFiles(proj) || [])
+    warns.push(`入口檔疊載：「${s.rel}」（${s.state}，在專案資料夾${s.where}，路徑相對 repo 根）會跟專案的 AGENTS.md／CLAUDE.md 一起被 Codex／Claude 讀進去——` +
+      (s.state === '已進版控' ? '確認內容沒跟專案的規則打架（例 指派不存在的代理、舊的分支規則）' : '多半是個人舊檔：規則要留的搬進專案 AGENTS.md（記進 rules-migration.md），問過使用者再刪'))
   for (const [k, xs] of byRule) errors.push(`被 git 忽略、進不了版控：${xs.slice(0, 4).map(x => x.path).join('、')}${xs.length > 4 ? ` 等 ${xs.length} 個` : ''}（${k}）——刪掉那一行，或在它後面加例外（例 !${xs[0].neg}）`)
   return { errors, warns }
 }
@@ -338,6 +394,13 @@ export function selftest(check = checkImpl) {   // 可注入別版 check：拿�
   ok('AGENTS.md 範本照填 ⇒ 不出弱點掃描警告（範本有那一行）', !check(t).warns.some(x => /相依套件弱點掃描/.test(x)))
   w('AGENTS.md', `# AGENTS\n${agents}`)
   ok('AGENTS.md 沒寫相依套件弱點掃描 ⇒ 警告（不擋）', check(t).errors.length === 0 && check(t).warns.some(x => /相依套件弱點掃描/.test(x)))
+  // ── 代理檔三方比對基準：導入前就有的代理（install 不覆蓋、不存基準）導入改完沒建基準 ⇒ 第一次 -Update 分不出範本新加的節和專案改寫的同義節 ──
+  const noBase = () => check(t).warns.find(x => /沒有三方比對基準/.test(x)) || ''
+  ok('🔴 代理都沒有基準 ⇒ 警告、點名 pm／sa／qa 與實作代理、給 -AcceptAgents all 指令', ['pm-expert', 'sa-expert', 'qa-expert', 'backend-expert'].every(n => noBase().includes(n)) && /-AcceptAgents all/.test(noBase()) && check(t).errors.length === 0)
+  w('AI_Service/onboard/agent-base/templates/backend-expert.template.md', 'x'); w('AI_Service/onboard/agent-base/agents/sa-expert.md', 'x')
+  ok('install 存的範本基準（templates/）與 -Update 存的（agents/）都算', !/backend-expert|sa-expert/.test(noBase()) && /pm-expert/.test(noBase()))
+  w('AI_Service/onboard/agent-base/agents/pm-expert.md', 'x'); w('AI_Service/onboard/agent-base/agents/qa-expert.md', 'x')
+  ok('每個代理都有基準 ⇒ 不警告', noBase() === '')
   // ── .gitignore：導入產物被忽略 ⇒ 擋（11-23 導入 IMOCore 實例）──
   const g = (cwd, ...a) => execFileSync('git', ['-C', cwd, ...a], { stdio: ['ignore', 'pipe', 'ignore'] })
   ok('（底）不是 git repo ⇒ 不檢查 .gitignore、合格', check(t).errors.length === 0)
@@ -362,6 +425,23 @@ export function selftest(check = checkImpl) {   // 可注入別版 check：拿�
   ok('🔴 子資料夾專案：repo 根 .gitignore 的 app/AGENTS.md、app/CLAUDE.md ⇒ 各自點名行號', ge.some(e => /AGENTS\.md.*repo 根的 \.gitignore 第 1 行「app\/AGENTS\.md」.*!app\/AGENTS\.md/.test(e)) && ge.some(e => /CLAUDE\.md.*第 2 行「app\/CLAUDE\.md」/.test(e)))
   writeFileSync(join(gr, '.gitignore'), ''); writeFileSync(join(gr, 'app', '.gitignore'), '# x\nAGENTS.md\n')
   ok('子資料夾自己的 .gitignore ⇒ 點名 app/.gitignore 第 2 行、例外寫相對它的 !AGENTS.md', check(join(gr, 'app')).errors.some(e => /AGENTS\.md（app\/\.gitignore 第 2 行「AGENTS\.md」）.*!AGENTS\.md）/.test(e)))
+  // ── 疊載的入口檔（任何專案都可能有：repo 在子資料夾、worktree、個人舊檔；11-28 導入實測 14 個 worktree 根目錄有被 gitignore 的個人舊 AGENTS.md）──
+  const stray = () => check(join(gr, 'app')).warns.filter(x => /疊載/.test(x))
+  writeFileSync(join(gr, 'app', '.gitignore'), '')
+  ok('（底）只有專案自己的 AGENTS.md（還沒 commit）⇒ 不警告疊載', stray().length === 0)
+  g(gr, 'add', 'app/AGENTS.md')
+  writeFileSync(join(gr, '.gitignore'), '/AGENTS.md\n/CLAUDE.md\nCLAUDE.local.md\n'); writeFileSync(join(gr, 'AGENTS.md'), '# 舊的\n- 前端派 vue3-expert\n')
+  ok('🔴 repo 根有被 git 忽略的個人舊 AGENTS.md（專案在 app/）⇒ 警告、點名路徑與「被 git 忽略」', stray().some(x => /疊載.*「AGENTS\.md」.*被 git 忽略/.test(x)) && !check(join(gr, 'app')).errors.some(e => /疊載/.test(e)))
+  writeFileSync(join(gr, 'CLAUDE.md'), '舊的\n'); writeFileSync(join(gr, 'CLAUDE.local.md'), '個人\n')
+  ok('上層的 CLAUDE.md 也算（Claude 也往上讀）；CLAUDE.local.md 本來就是個人檔，不算', stray().some(x => /「CLAUDE\.md」/.test(x)) && !stray().some(x => /CLAUDE\.local/.test(x)))
+  rmSync(join(gr, 'AGENTS.md')); rmSync(join(gr, 'CLAUDE.md')); writeFileSync(join(gr, 'AGENTS.md'), '# repo 共用\n'); g(gr, 'add', '-f', 'AGENTS.md')
+  ok('上層 AGENTS.md 有進版控 ⇒ 仍警告疊載（標「已進版控」，提醒內容別跟專案的打架）', stray().some(x => /「AGENTS\.md」.*已進版控/.test(x)))
+  g(gr, 'rm', '-q', '--cached', 'AGENTS.md'); rmSync(join(gr, 'AGENTS.md'))
+  mkdirSync(join(gr, 'app', 'web', 'node_modules', 'x'), { recursive: true }); writeFileSync(join(gr, 'app', '.gitignore'), 'web/AGENTS.md\n')
+  writeFileSync(join(gr, 'app', 'web', 'AGENTS.md'), '舊\n'); writeFileSync(join(gr, 'app', 'web', 'node_modules', 'x', 'AGENTS.md'), '套件的\n')
+  ok('🔴 專案底下被 git 忽略的 AGENTS.md ⇒ 警告；node_modules 裡的不算', stray().some(x => /「app\/web\/AGENTS\.md」.*被 git 忽略/.test(x)) && !stray().some(x => /node_modules/.test(x)))
+  writeFileSync(join(gr, 'app', '.gitignore'), ''); g(gr, 'add', 'app/web/AGENTS.md')
+  ok('專案底下有進版控的 AGENTS.md（子模組自己的規則）⇒ 不警告', stray().length === 0)
   rmSync(gr, { recursive: true, force: true })
   rmSync(t, { recursive: true, force: true })
   console.log(fail ? `selftest FAILED: ${fail}` : 'selftest ALL PASSED'); return fail ? 1 : 0
