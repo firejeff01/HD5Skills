@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Path (Join-Path $iso 'tools\workitem') -Force | Ou
 Get-ChildItem -LiteralPath $scripts -File -Force | Copy-Item -Destination (Join-Path $iso 'tools\workitem') -Force
 Copy-Item -LiteralPath $vmLib -Destination (Join-Path $iso 'tools') -Force
 # 退回紀錄閘要用的總帳檢查器（與功能地圖檢查器同一層；它 import check-guard-refs.mjs）
-foreach ($n in 'check-rework-ledger.mjs', 'check-guard-refs.mjs', 'check-secrets.mjs') { $src = Join-Path (Split-Path -Parent $vmLib) $n; if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $iso 'tools') -Force } }
+foreach ($n in 'check-rework-ledger.mjs', 'check-guard-refs.mjs', 'check-secrets.mjs', 'validate-grill-gate.ps1', '_hd5-locate.ps1') { $src = Join-Path (Split-Path -Parent $vmLib) $n; if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $iso 'tools') -Force } }
 $scripts = Join-Path $iso 'tools\workitem'
 $vmLib = Join-Path $iso 'tools\_verify-map-lib.ps1'
 $vmDir = Split-Path -Parent $vmLib
@@ -512,6 +512,12 @@ New-Ledger $cF 2
 $global:HD5Net = @()
 $r = Run-Ops $doneF
 Check '改驗收完成：5.1 與總帳都齊 ⇒ 寫入' (-not $r.Threw -and @($global:HD5Net | Where-Object { $_.Method -eq 'Patch' }).Count -eq 1)
+$repF = Join-Path (Split-Path -Parent $cF) 'rework-report.md'
+Check '🔴 改驗收完成通過 ⇒ 自動重產退回總帳報告（spec/rework-report.md），輸出有提示（2026-11-29）' ((Test-Path -LiteralPath $repF) -and $r.Out -match '退回總帳報告')
+Remove-Item -LiteralPath $repF -ErrorAction SilentlyContinue
+$global:HD5Net = @()
+$r = Run-Ops ($doneF + @('-WhatIfOnly'))
+Check '預覽（-WhatIfOnly）不產報告' (-not (Test-Path -LiteralPath $repF))
 
 Write-Host '--- 密鑰掃描閘（2026-11-28）：對獨立驗收委託檔寫的 diff 範圍跑 check-secrets.mjs ---'
 $secTool = Join-Path $vmDir 'check-secrets.mjs'
@@ -549,7 +555,8 @@ $null = & $cg @('init', '-q'); $null = & $cg @('config', 'user.email', 't@t'); $
 Write-Fixture (Join-Path $ce 'app.cfg') "x=1`n"; $null = & $cg @('add', 'app.cfg'); $null = & $cg @('commit', '-q', '-m', 'base'); $eBase = (& $cg @('rev-parse', 'HEAD'))
 Write-Fixture (Join-Path $ce 'app.cfg') ("x=1`nconn=Server=db;" + 'Pass' + "word=RealOne42;`n"); $null = & $cg @('commit', '-q', '-am', 'secret'); $eHead = (& $cg @('rev-parse', 'HEAD'))
 Write-Fixture (Join-Path $ce 'qa\獨立驗收委託_R1.md') "- 受驗 diff：``git diff $eBase..$eHead```n"
-$eArgs = @{ CasePath = $ce; VerifyLibPath = $vmLib; SecretsTool = $secTool; ActionLabel = '改成「待驗收」' }
+$grillTool = Join-Path $vmDir 'validate-grill-gate.ps1'
+$eArgs = @{ CasePath = $ce; VerifyLibPath = $vmLib; SecretsTool = $secTool; GrillTool = $grillTool; ActionLabel = '改成「待驗收」' }
 $thrown = $null; try { $null = Assert-HD5AcceptanceGate @eArgs 6>$null } catch { $thrown = $_.Exception.Message }
 Check '🔴 工單閘：其他關卡都過、審過的 diff 有密鑰 ⇒ 整個工單閘擋（throw 帶密鑰原因）' ($thrown -match '工單閘未通過' -and $thrown -match '疑似密鑰')
 $thrown = $null; $e2 = $eArgs.Clone(); $e2.SecretsTool = ''; try { $ok = Assert-HD5AcceptanceGate @e2 6>$null } catch { $thrown = $_.Exception.Message }
@@ -562,6 +569,29 @@ Write-Fixture (Join-Path $ce 'qa\獨立驗收委託_R1.md') "- 受驗 diff：``g
 $global:HD5Net = @()
 $r = Run-Ops @('42', '-Action', 'update', '-State', '待驗收', '-CasePath', $ce, '-ToolsDir', $vmDir, '-ConfigStart', $projA, '-Pat', 'SECRETPAT123')
 Check '🔴 workitem-ops 改待驗收：審過的 diff 有密鑰 ⇒ 連網前就擋、不印密鑰原文' ($r.Threw -and $r.Msg -match '疑似密鑰' -and $r.Msg -notmatch 'RealOne42' -and $global:HD5Net.Count -eq 0)
+
+Write-Host '--- 質詢閘警告結案前要清掉（2026-11-29）：工單閘跑 validate-grill-gate.ps1 -Role close ---'
+$wg = { param($c, $tool = $grillTool) Test-HD5WarningGate -CasePath $c -GrillTool $tool }
+$wc = New-EvCase $okOnsite
+$r = & $wg $wc
+Check '舊案沒寫路線 ⇒ 通過（明細寫不查）' ($r.Passed -and ($r.Details -join ' ') -match 'route=none|不查')
+New-Item -ItemType Directory -Force (Join-Path $wc 'pm'), (Join-Path $wc 'sa'), (Join-Path $wc 'case_spec_content') | Out-Null
+Write-Fixture (Join-Path $wc 'pm\grill-x.md') '質詢輪結束：已拍板'; Write-Fixture (Join-Path $wc 'sa\grill-x.md') '質詢輪結束：已拍板'
+Write-Fixture (Join-Path $wc 'case_spec_content\spec_001.md') "路線：四角色，高風險：否，外部系統：無，理由：測試"
+$r = & $wg $wc
+Check '🔴 有路線、SA 缺設計形狀、沒記處理 ⇒ 不放行，點名類別與 gate-warnings.md' (-not $r.Passed -and ($r.Reasons -join ' ') -match '設計形狀' -and ($r.Reasons -join ' ') -match 'gate-warnings\.md')
+$r = & $wg $wc (Join-Path $vmDir 'nope-gate.ps1')
+Check '🔴 找不到 validate-grill-gate.ps1 ⇒ fail closed' (-not $r.Passed -and ($r.Reasons -join ' ') -match 'fail closed')
+$thrown = $null; $e3 = $eArgs.Clone(); $e3.CasePath = $wc; try { $null = Assert-HD5AcceptanceGate @e3 6>$null } catch { $thrown = $_.Exception.Message }
+Check '🔴 工單閘：其他關卡都過、還有質詢閘警告沒處理 ⇒ 整個工單閘擋' ($thrown -match '工單閘未通過' -and $thrown -match '設計形狀')
+$thrown = $null; $e3.GrillTool = ''; try { $null = Assert-HD5AcceptanceGate @e3 6>$null } catch { $thrown = $_.Exception.Message }
+Check '🔴 工單閘：沒給 validate-grill-gate.ps1 ⇒ fail closed' ($thrown -match 'validate-grill-gate\.ps1')
+$global:HD5Net = @()
+$r = Run-Ops @('42', '-Action', 'update', '-State', '待驗收', '-CasePath', $wc, '-ToolsDir', $vmDir, '-ConfigStart', $projA, '-Pat', 'SECRETPAT123')
+Check '🔴 workitem-ops 改待驗收：警告沒處理 ⇒ 連網前就擋' ($r.Threw -and $r.Msg -match '設計形狀' -and $global:HD5Net.Count -eq 0)
+Write-Fixture (Join-Path $wc 'gate-warnings.md') "| 警告 | 處理 | 理由 |`n|---|---|---|`n| 設計形狀 | 使用者同意略過（2026-11-29） | 只改文案 |"
+$r = & $wg $wc
+Check '記進 gate-warnings.md ⇒ 通過' ($r.Passed)
 
 Write-Host '--- 留言不審文字（2026-11-25 使用者拍板：用正規表示式審文字易繞過又誤擋，不擋也不警告）---'
 $global:HD5Net = @()

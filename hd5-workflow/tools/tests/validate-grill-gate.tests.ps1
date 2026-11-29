@@ -412,6 +412,36 @@ foreach ($exe in @($selfExe)) {
     $r = Run @('-Role', 'sa', '-CasePath', $bc.Case)
     Check "$tag 派 SA 不看逃逸（那是 SA 自己要寫的）" ($r.Code -eq 0 -and $r.Out -notmatch '逃逸')
 
+    Write-Host "--- $tag 結案前清掉警告（-Role close＋gate-warnings.md，2026-11-29）---"
+    # 派代理時照樣只警告；結案前（工單閘、hd5-case-report）還沒處理的警告 ⇒ exit 17。確定不適用就記進案子的 gate-warnings.md
+    $r = Run @('-Role', 'close', '-CasePath', $wsc.Case)
+    Check "$tag 🔴 結案時還有 2 項警告沒處理 ⇒ exit 17、列出類別（不查功能地圖：沒給 -VerifyRoot 也不會 exit 6）" ($r.Code -eq 17 -and $r.Out -match '外部系統' -and $r.Out -match '設計形狀' -and $r.Out -match 'gate-warnings\.md')
+    $gw = Join-Path $wsc.Case 'gate-warnings.md'
+    Set-Content $gw "# 質詢閘警告處理`n`n| 警告 | 處理 | 理由 |`n|---|---|---|`n| 外部系統 | 不適用 | 純內部報表，不串任何外部系統 |" -Encoding UTF8
+    $r = Run @('-Role', 'close', '-CasePath', $wsc.Case)
+    Check "$tag 記了「外部系統｜不適用｜理由」⇒ 結案只剩設計形狀沒處理（exit 17）" ($r.Code -eq 17 -and $r.Out -match '設計形狀' -and ($r.Out -split "`r?`n" | Where-Object { $_ -match '還沒處理' }) -notmatch '外部系統')
+    $r = Run @('-Role', 'backend', '-CasePath', $wsc.Case, '-VerifyRoot', $realVerify)
+    $wl = @($r.Out -split "`r?`n" | Where-Object { $_ -match 'grill-gate 警告' })
+    Check "$tag 🔴 派代理時已記處理的不再重複印：摘要只剩 1 項（設計形狀），另一行說已記處理 1 項" ($r.Code -eq 0 -and $wl.Count -eq 2 -and $wl[0] -match '共 1 項（設計形狀）' -and $wl[0] -match '結案前' -and $r.Out -match 'grill-gate 已記處理：1 項（外部系統；')
+    Add-Content $gw '| 設計形狀 | 使用者同意略過（2026-11-29） |  |' -Encoding UTF8
+    $r = Run @('-Role', 'close', '-CasePath', $wsc.Case)
+    Check "$tag 處理欄有寫但理由空白 ⇒ 不算處理（exit 17，點名要寫理由）" ($r.Code -eq 17 -and $r.Out -match '理由')
+    Set-Content $gw "| 警告 | 處理 | 理由 |`n|---|---|---|`n| 外部系統 | 不適用 | 純內部報表 |`n| 設計形狀 | 之後再說 | 趕時間 |" -Encoding UTF8
+    $r = Run @('-Role', 'close', '-CasePath', $wsc.Case)
+    Check "$tag 處理欄不是「不適用／使用者同意略過」⇒ 不算處理（exit 17）" ($r.Code -eq 17 -and $r.Out -match '設計形狀')
+    Set-Content $gw "| 警告 | 處理 | 理由 |`n|---|---|---|`n| 外部系統 | 不適用 | 純內部報表 |`n| 設計形狀 | 使用者同意略過（2026-11-29） | 只改文案，沒有資料形狀可談 |" -Encoding UTF8
+    $r = Run @('-Role', 'close', '-CasePath', $wsc.Case)
+    Check "$tag 每項警告都修掉或記了處理 ⇒ 結案通過（exit 0，role=close）" ($r.Code -eq 0 -and $r.Out -match 'GRILL_GATE=pass role=close')
+    $r = Run @('-Role', 'close', '-CasePath', $nwc.Case)
+    Check "$tag 沒有警告的案子 ⇒ 結案通過" ($r.Code -eq 0 -and $r.Out -match 'GRILL_GATE=pass role=close')
+    $oc = New-Case "@功能:$existing" ''; $cases += $oc
+    $r = Run @('-Role', 'close', '-CasePath', $oc.Case)
+    Check "$tag 舊案沒寫路線 ⇒ 結案不查警告（exit 0、route=none），不會被 exit 8 擋住結案" ($r.Code -eq 0 -and $r.Out -match 'route=none')
+    $pdc = New-Case "@功能:$existing"; $cases += $pdc
+    Add-Content (Join-Path $pdc.Case 'sa\grill-x.md') "`n- Q-09 匯出格式 待拍板" -Encoding UTF8
+    $r = Run @('-Role', 'close', '-CasePath', $pdc.Case)
+    Check "$tag 結案時硬性關卡照樣擋（質詢紀錄還有待拍板 ⇒ exit 12）" ($r.Code -eq 12)
+
     $r = Run @('-Role', 'backend', '-CasePath', $c.Case)
     Check "$tag 不帶 -VerifyRoot：預設找 CasePath 往上兩層的 verify/（暫存 case 沒有 ⇒ exit 6）" ($r.Code -eq 6)
 }

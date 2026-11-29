@@ -153,6 +153,36 @@ function Test-HD5SecretsGate {
     return (& $fail "密鑰掃描：check-secrets.mjs 失敗（exit $code）：$(($lines -join ' ').Trim())")
 }
 
+# ── 質詢閘警告結案前要清掉（2026-11-29 使用者拍板）──────────────────────────────
+# 派代理時質詢閘只警告；改待驗收／驗收完成、上傳結案報告時跑 validate-grill-gate.ps1 -Role close：
+# 還沒修掉、也沒記進 <案子>/gate-warnings.md 的警告 ⇒ 不放行。舊案（沒寫路線）閘自己會放行。找不到閘 ⇒ fail closed。
+function Test-HD5WarningGate {
+    param([string]$CasePath, [string]$GrillTool, [string[]]$GrillToolSearched)
+    $fail = { param($r) [pscustomobject]@{ Passed = $false; Reasons = @($r); Details = @() } }
+    if ([string]::IsNullOrWhiteSpace($CasePath) -or -not (Test-Path -LiteralPath $CasePath -PathType Container)) { return (& $fail "質詢閘警告：找不到案子資料夾 $CasePath") }
+    if ([string]::IsNullOrWhiteSpace($GrillTool) -or -not (Test-Path -LiteralPath $GrillTool -PathType Leaf)) {
+        $where = if (@($GrillToolSearched).Count) { "（找過：$(@($GrillToolSearched) -join '、')）" } else { '' }
+        return (& $fail "質詢閘警告：找不到 validate-grill-gate.ps1$where，不放行（fail closed）。用 -ToolsDir 指到 HD5 工具資料夾，或重新安裝 HD5 工具")
+    }
+    $origEnc = [Console]::OutputEncoding; $origEap = $ErrorActionPreference
+    try {
+        try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+        $ErrorActionPreference = 'Continue'   # 閘用 Write-Error＋exit N；本程序內呼叫（& 腳本），exit 只結束它自己
+        $global:LASTEXITCODE = 0
+        $raw = @(& $GrillTool -Role close -CasePath $CasePath 2>&1)
+        $code = $LASTEXITCODE
+    }
+    finally { $ErrorActionPreference = $origEap; try { [Console]::OutputEncoding = $origEnc } catch { } }
+    $lines = @($raw | ForEach-Object { if ($_ -is [System.Management.Automation.ErrorRecord]) { $_.Exception.Message } else { [string]$_ } } | Where-Object { $_.Trim() })
+    $passLine = @($lines | Where-Object { $_ -match '^GRILL_GATE=pass' }) | Select-Object -First 1
+    if ($code -eq 0 -and $passLine) {
+        return [pscustomobject]@{ Passed = $true; Reasons = @(); Details = @("質詢閘警告：$($passLine -replace '^GRILL_GATE=pass\s*', '')") }
+    }
+    $failLine = @($lines | Where-Object { $_ -match 'GRILL_GATE=fail' }) | Select-Object -First 1
+    $why = if ($failLine) { $failLine -replace '^.*?GRILL_GATE=fail\s*role=\S+\s*', '' } else { "validate-grill-gate.ps1 -Role close 失敗（exit $code）：$(($lines -join ' ').Trim())" }
+    return (& $fail "質詢閘警告（exit $code）：$why")
+}
+
 # 入口腳本共用的「過閘」流程：印結果、決定擋不擋。兩支入口（workitem-ops.ps1 改待驗收、upload-case-report.ps1 上傳）都呼叫這支。
 #   -SkipReason 非空白 ⇒ 略過並明講理由；空白（含全是空格）不算理由。
 #   -Preview ⇒ 預覽模式：閘沒過只印紅字「正式執行會被擋」，不拋錯。
@@ -170,7 +200,9 @@ function Assert-HD5AcceptanceGate {
         [string]$VerifyLibPath,
         [string[]]$VerifyLibSearched,
         [string]$SecretsTool,
-        [string[]]$SecretsToolSearched
+        [string[]]$SecretsToolSearched,
+        [string]$GrillTool,
+        [string[]]$GrillToolSearched
     )
     if (-not [string]::IsNullOrWhiteSpace($SkipReason)) {
         Write-Host "⚠ 已略過工單閘（$ActionLabel）：理由「$($SkipReason.Trim())」" -ForegroundColor Yellow
@@ -184,9 +216,10 @@ function Assert-HD5AcceptanceGate {
     }
     $gate = Test-DevOpsAcceptanceGate -CasePath $CasePath -VerifyRoot $VerifyRoot -VerifyLibPath $VerifyLibPath -VerifyLibSearched $VerifyLibSearched
     $sec = Test-HD5SecretsGate -CasePath $CasePath -SecretsTool $SecretsTool -SecretsToolSearched $SecretsToolSearched
-    foreach ($d in @($gate.Details) + @($sec.Details)) { Write-Host "  工單閘｜$d" }
-    if (-not ($gate.Passed -and $sec.Passed)) {
-        $why = (@($gate.Reasons) + @($sec.Reasons)) -join '；'
+    $wrn = Test-HD5WarningGate -CasePath $CasePath -GrillTool $GrillTool -GrillToolSearched $GrillToolSearched
+    foreach ($d in @($gate.Details) + @($sec.Details) + @($wrn.Details)) { Write-Host "  工單閘｜$d" }
+    if (-not ($gate.Passed -and $sec.Passed -and $wrn.Passed)) {
+        $why = (@($gate.Reasons) + @($sec.Reasons) + @($wrn.Reasons)) -join '；'
         if ($Preview) { Write-Host "❌ 工單閘未通過（正式執行會被擋）：$why" -ForegroundColor Red; return $false }
         throw "工單閘未通過，不$($ActionLabel)：$why"
     }
@@ -312,6 +345,23 @@ function Assert-HD5ReworkGate {
         throw "退回紀錄未通過，不$($ActionLabel)：$why"
     }
     Write-Host '  工單閘｜退回紀錄通過' -ForegroundColor Green
+    # 結案（done）通過 ⇒ 重產退回總帳報告（2026-11-29 使用者拍板：結案時自動更新）；報告不擋人，失敗只提醒
+    if ($Stage -eq 'done' -and -not $Preview) { Invoke-HD5ReworkReport -CasePath $CasePath -LedgerTool $LedgerTool }
     return $true
+}
+
+# 重產 <AI_Service>/spec/rework-report.md（check-rework-ledger.mjs --report --case）；跨月後上個月還沒給使用者看時，工具會印一行 📋 提醒
+function Invoke-HD5ReworkReport {
+    param([string]$CasePath, [string]$LedgerTool)
+    $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $node -or [string]::IsNullOrWhiteSpace($LedgerTool) -or -not (Test-Path -LiteralPath $LedgerTool -PathType Leaf)) { Write-Host '  工單閘｜⚠ 沒有重產退回總帳報告（找不到 node 或 check-rework-ledger.mjs）' -ForegroundColor Yellow; return }
+    $origEnc = [Console]::OutputEncoding; $origEap = $ErrorActionPreference
+    try {
+        try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
+        $ErrorActionPreference = 'Continue'
+        $raw = @(& $node.Source $LedgerTool --report --case ([IO.Path]::GetFullPath($CasePath)) 2>&1)
+    }
+    finally { $ErrorActionPreference = $origEap; try { [Console]::OutputEncoding = $origEnc } catch { } }
+    foreach ($l in @($raw | ForEach-Object { [string]$_ } | Where-Object { $_.Trim() })) { Write-Host "  工單閘｜$l" -ForegroundColor $(if ($l -match '^📋') { 'Cyan' } else { 'Gray' }) }
 }
 

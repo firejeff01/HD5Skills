@@ -38,7 +38,7 @@ foreach ($cand in (Join-Path $scripts '..\_verify-map-lib.ps1'), (Join-Path $scr
 Check '找得到功能地圖檢查器 _verify-map-lib.ps1（安裝位置或套件原始碼）' ([bool]$vmSrc)
 if ($vmSrc) { Copy-Item -LiteralPath $vmSrc -Destination (Join-Path $iso 'tools') -Force }
 # 退回紀錄閘的總帳檢查器（同一層；它 import check-guard-refs.mjs）
-if ($vmSrc) { foreach ($n in 'check-rework-ledger.mjs', 'check-guard-refs.mjs', 'check-secrets.mjs') { $src = Join-Path (Split-Path -Parent $vmSrc) $n; if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $iso 'tools') -Force } } }
+if ($vmSrc) { foreach ($n in 'check-rework-ledger.mjs', 'check-guard-refs.mjs', 'check-secrets.mjs', 'validate-grill-gate.ps1', '_hd5-locate.ps1') { $src = Join-Path (Split-Path -Parent $vmSrc) $n; if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination (Join-Path $iso 'tools') -Force } } }
 $vmDir = Join-Path $iso 'tools'
 $scripts = Join-Path $iso 'tools\workitem'
 

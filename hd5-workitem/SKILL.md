@@ -95,6 +95,10 @@ PAT 檔＝一行 PAT（`#` 開頭與空白行略過），範本 `pat.local.examp
 6. **密鑰掃描**（2026-11-28）：取最新一輪 `qa/獨立驗收委託_R{n}[b].md` 裡寫的受驗範圍 `git diff <起點>..<終點>`，用 `check-secrets.mjs` 掃那段 diff 的新增行；
    有疑似密鑰就擋（只印遮罩片段，確定是測試假值才在那一行加 `hd5-allow-secret`）。案子不在 git repo 裡就略過（只印一行）；
    在 git repo 裡但找不到委託檔、委託檔沒寫範圍、範圍的 commit 不在本機、找不到 `check-secrets.mjs` 或 node ⇒ 擋（fail closed）。
+7. **質詢閘警告結案前要清掉**（2026-11-29）：跑 `validate-grill-gate.ps1 -Role close -CasePath <案子>`；派代理時只警告的項目，到這裡還沒修掉、
+   也沒在 `<案子>/gate-warnings.md` 記「不適用／使用者同意略過（日期）＋理由」⇒ 擋。舊案沒寫路線就不查。找不到 `validate-grill-gate.ps1` ⇒ 擋（fail closed）。
+8. **退回總帳報告**（2026-11-29）：改驗收完成、驗收完成後上傳結案報告，退回紀錄通過後自動跑 `check-rework-ledger.mjs --report`，重產 `<AI_Service>/spec/rework-report.md`（不擋；預覽不產）。
+   印出「📋 …還沒給使用者看」時，把報告摘要給使用者看，看完跑 `--report --mark-reviewed`。
 
 - 沒給 `-CasePath` ⇒ 擋（提示用 `-SkipAcceptanceGate "<理由>"` 的條件）。上傳的預覽模式例外：只印「正式上傳會被擋」。
 - 預覽（`workitem-ops.ps1 -WhatIfOnly`；上傳沒帶 `-Upload` 或帶了 `-WhatIfOnly`）時工單閘沒過只印紅字「正式執行會被擋」與原因，讓使用者先看到；正式執行一定擋。

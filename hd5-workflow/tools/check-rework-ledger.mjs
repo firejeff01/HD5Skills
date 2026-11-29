@@ -160,14 +160,14 @@ export function checkLedger(text, resolveRef, opts = {}) {
   table.rows.forEach((r, idx) => {
     const c = r.cells
     if (c.length !== LEDGER_HEADER.length) { errors.push(`${r.line} 欄位 ${c.length} 欄，應為 ${LEDGER_HEADER.length} 欄（${LEDGER_HEADER.join('／')}）`); return }
-    const [date, id, round, category, bad, , , rule] = c
+    const [date, id, round, category, bad, , missedBy, rule] = c
     if (!/^(R\d+|上線)/.test(round)) errors.push(`${r.line} 輪次「${round}」要寫 R{n}（R1、R2…；驗收退回）或 上線（上線後才發現的缺陷，可接日期）`)
     if (!CATEGORIES.includes(category)) errors.push(`${r.line} 根因類別「${category}」不在清單：${CATEGORIES.join('／')}`)
     for (const e of judgeBadPattern(bad, category)) errors.push(`${r.line} ${e}`)
     const j = judgeRule(rule, category, resolveRef, processGates)
     for (const e of j.errors) errors.push(`${r.line} ${e}`)
     for (const wv of j.warns) warns.push(`rework-ledger.md:${r.line} ${wv}`)
-    rows.push({ line: r.line, order: idx, date: /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : '', id: normId(id), round, escaped: /^上線/.test(round), category, refs: j.refs, hasGuard: j.hasGuard, hasProgramGuard: j.hasProgramGuard, todos: j.todos })
+    rows.push({ line: r.line, order: idx, date: /^\d{4}-\d{2}-\d{2}/.test(date) ? date.slice(0, 10) : '', id: normId(id), round, escaped: /^上線/.test(round), category, refs: j.refs, hasGuard: j.hasGuard, hasProgramGuard: j.hasProgramGuard, todos: j.todos, bad, missedBy })
   })
   if (!escalate) return { errors, warns, rows }
   // V1 程式寫法類：第一次就要程式守衛，做不到先列 待辦（G-NN）；無（理由）、流程閘、文字都不算（糾正一次就變成確定性檢查）
@@ -283,6 +283,89 @@ export function check(root, opts = {}) {
     }
   }
   return { errors, warns, rows: L.rows, ledgerPath, exists }
+}
+
+// ── 定期報告（2026-11-29）：總帳＋各案 gate-warnings.md 彙整成 <AI_Service>/spec/rework-report.md，按月分段 ──
+//   工單閘改驗收完成／驗收完成後上傳結案報告時自動重產（hd5-workitem）；沒有工單系統時 hd5-case-report 第七節記完總帳後跑。
+//   跨月後上個月還沒給使用者看 ⇒ stdout 提醒；主對話給使用者看完跑 --report --mark-reviewed（標記存在報告第二行）。
+const REVIEW_RE = /<!--\s*hd5-rework-report\s+reviewed:\s*(\d{4}-\d{2})\s*-->/
+const OFTEN_WAIVED = 3   // 同一類警告被記「不適用／使用者同意略過」達這個次數 ⇒ 列為常被略過
+export function gateWarningStats(specDir) {
+  const by = new Map()
+  let dirs = []; try { dirs = readdirSync(specDir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name) } catch { }
+  for (const d of dirs.sort()) {
+    const f = join(specDir, d, 'gate-warnings.md'); if (!existsSync(f)) continue
+    for (const t of parseTables(readFileSync(f, 'utf8'))) {
+      if (!t.header.some(h => h.includes('警告'))) continue
+      for (const r of t.rows) {
+        const [kind, how = '', why = ''] = r.cells
+        if (!kind || !why || !/^(不適用|使用者同意略過)/.test(how)) continue
+        const s = by.get(kind) || { na: 0, waived: 0, cases: new Set() }
+        if (how.startsWith('不適用')) s.na++; else s.waived++
+        s.cases.add(d); by.set(kind, s)
+      }
+    }
+  }
+  return by
+}
+const prevMonth = ym => { let [y, m] = ym.split('-').map(Number); m--; if (!m) { m = 12; y-- } return `${y}-${String(m).padStart(2, '0')}` }
+export function buildReport({ rows, warnStats, today, reviewed }) {
+  const ym = today.slice(0, 7), last = prevMonth(ym)
+  const L = [`# 退回總帳報告`, `<!-- hd5-rework-report reviewed: ${reviewed || '無'} -->`, '',
+    `產生：${today}（check-rework-ledger.mjs --report 自動產生，不要手改；結案時會重產）`, '']
+  const esc = rows.filter(r => r.escaped), acc = rows.filter(r => !r.escaped)
+  const cnt = list => { const n = new Map(); for (const r of list) n.set(r.category, (n.get(r.category) || 0) + 1); return [...n].sort((a, b) => b[1] - a[1]) }
+  L.push('## 總覽', '')
+  if (!rows.length) L.push('- 尚無退回（總帳沒有資料）')
+  else {
+    L.push(`- 總帳 ${rows.length} 列：驗收退回 ${acc.length}、上線後才發現 ${esc.length}；涉及 ${new Set(rows.map(r => r.id)).size} 個案子`)
+    L.push(`- 根因類別：${cnt(rows).map(([k, v]) => `${k} ${v}`).join('、')}`)
+    const todo = rows.filter(r => r.todos.length && !r.hasProgramGuard)
+    L.push(`- 還沒做成程式守衛的待辦：${todo.length ? todo.map(r => `${r.todos.join('、')}（#${r.id} ${r.round} ${r.category}）`).join('；') : '無'}`)
+  }
+  const months = new Map()
+  for (const r of rows) { const k = r.date ? r.date.slice(0, 7) : '未填日期'; const m = months.get(k) || []; m.push(r); months.set(k, m) }
+  if (months.size) {
+    L.push('', '## 每月', '', '| 月份 | 驗收退回 | 上線後才發現 | 案子數 | 最多的根因 |', '|---|---|---|---|---|')
+    for (const [k, list] of [...months].sort((a, b) => (a[0] < b[0] ? 1 : -1)))
+      L.push(`| ${k} | ${list.filter(r => !r.escaped).length} | ${list.filter(r => r.escaped).length} | ${new Set(list.map(r => r.id)).size} | ${cnt(list)[0][0]} |`)
+  }
+  const repeat = cnt(rows.filter(r => !EXEMPT.includes(r.category))).filter(([, v]) => v >= 2)
+  if (repeat.length) {
+    L.push('', '## 同類再犯（同一根因類別 ≥ 2 次，新需求除外）', '', '| 根因類別 | 次數 | 案子 | 還沒做成守衛的待辦 |', '|---|---|---|---|')
+    for (const [k, v] of repeat) {
+      const list = rows.filter(r => r.category === k)
+      const todo = [...new Set(list.filter(r => r.todos.length && !r.hasProgramGuard).flatMap(r => r.todos))]
+      L.push(`| ${k} | ${v} | ${[...new Set(list.map(r => '#' + r.id))].join('、')} | ${todo.join('、') || '無'} |`)
+    }
+  }
+  if (esc.length) {
+    L.push('', '## 上線後才發現（逃逸）', '', '逃逸變多＝某一關形同虛設，該往「為什麼沒先抓到」那一關補守衛。', '', '| 結案日 | 來源案 | 根因類別 | 錯誤寫法 | 為什麼沒先抓到 |', '|---|---|---|---|---|')
+    for (const r of esc) L.push(`| ${r.date || '—'} | #${r.id} | ${r.category} | ${r.bad || ''} | ${r.missedBy || ''} |`)
+  }
+  L.push('', '## 質詢閘警告處理（各案 gate-warnings.md）', '')
+  if (!warnStats.size) L.push('- 沒有案子記過警告處理')
+  else {
+    L.push('| 警告類別 | 不適用 | 使用者同意略過 | 合計 | 案子 |', '|---|---|---|---|---|')
+    const ws = [...warnStats].sort((a, b) => (b[1].na + b[1].waived) - (a[1].na + a[1].waived))
+    for (const [k, s] of ws) L.push(`| ${k} | ${s.na} | ${s.waived} | ${s.na + s.waived} | ${[...s.cases].join('、')} |`)
+    const often = ws.filter(([, s]) => s.na + s.waived >= OFTEN_WAIVED).map(([k]) => k)
+    L.push('', `- 常被略過（≥ ${OFTEN_WAIVED} 次）：${often.length ? `${often.join('、')}——規則可能不適合這個專案，跟使用者討論要調整判定、改寫說明，還是拿掉` : '無'}`)
+  }
+  // 提醒：上個月（含以前）有資料、而已檢視標記比上個月舊
+  const pending = [...months.keys()].filter(k => k !== '未填日期' && k <= last && (!reviewed || k > reviewed)).sort()
+  const prompt = pending.length ? `📋 ${pending.join('、')} 的退回摘要還沒給使用者看：把 rework-report.md 的總覽、每月、同類再犯、逃逸、常被略過的警告給使用者看，看完跑 check-rework-ledger.mjs --report --mark-reviewed` : ''
+  return { text: L.join('\n') + '\n', prompt, last }
+}
+export function writeReport(root, { today = new Date().toISOString().slice(0, 10), markReviewed = false } = {}) {
+  const loc = locate(root)
+  const specDir = join(loc.ai, 'spec'), out = join(specDir, 'rework-report.md')
+  const r = check(root, { gate: true })   // 只要列；格式錯誤照列在 stdout，不擋報告
+  let reviewed = null; try { reviewed = (readFileSync(out, 'utf8').match(REVIEW_RE) || [])[1] || null } catch { }
+  if (markReviewed) reviewed = prevMonth(today.slice(0, 7))
+  const rep = buildReport({ rows: r.rows, warnStats: gateWarningStats(specDir), today, reviewed })
+  mkdirSync(specDir, { recursive: true }); writeFileSync(out, rep.text)
+  return { out, prompt: rep.prompt, errors: r.errors }
 }
 
 const checkImpl = (...a) => check(...a)
@@ -453,6 +536,38 @@ ${analysis}
     const r = check(P, { caseDir: C, stage: 'done', gate: true, id: '100' }); ok('來源案 #100 的 5.1 列數不算上線列（rework-log 1 列、總帳 R 列 0 ⇒ 錯；上線列不能湊數）', has(r, /#100 0 列（輪次 R\{n\}）/), r) }
   rmSync(B, { recursive: true, force: true }); rmSync(C, { recursive: true, force: true }); rmSync(join(t, ledgerFile), { force: true })
 
+  // ── E. 定期報告（--report，2026-11-29 使用者拍板：結案時自動更新，跨月後第一次結案提醒給使用者看）──
+  {
+    const run0 = argv => { try { return { code: 0, out: execFileSync(process.execPath, [fileURLToPath(import.meta.url), ...argv], { encoding: 'utf8' }) } } catch (e) { return { code: e.status, out: String(e.stdout) } } }
+    const rep = join(P, 'AI_Service', 'spec', 'rework-report.md')
+    const readRep = () => existsSync(rep) ? readFileSync(rep, 'utf8') : ''
+    rmSync(rep, { force: true })
+    { const x = run0(['--report', '--root', P, '--today', '2026-11-29'])
+      ok('沒有總帳 ⇒ 照樣產生報告（尚無退回）、exit 0', x.code === 0 && /尚無退回/.test(readRep())) }
+    w(ledgerFile, HEAD + row('樣本不足', 'NullNameGuardTests', { id: '#100', date: '2026-10-05' }) + row('樣本不足', '待辦（G-01）', { id: '#101', date: '2026-10-20' }) +
+      `| 2026-11-03 | #102 | 上線（11/03） | 動作順序 | 先寫再驗 | 原因 | 站上關卡沒測跨年期別 | NullNameGuardTests |\n`)
+    w('P/AI_Service/spec/c1/gate-warnings.md', '| 警告 | 處理 | 理由 |\n|---|---|---|\n| 設計形狀 | 不適用 | 只改文案 |\n')
+    w('P/AI_Service/spec/c2/gate-warnings.md', '| 警告 | 處理 | 理由 |\n|---|---|---|\n| 設計形狀 | 使用者同意略過（2026-11-20） | 趕上線 |\n| 外部系統 | 不適用 | 內部報表 |\n')
+    w('P/AI_Service/spec/c3/gate-warnings.md', '| 警告 | 處理 | 理由 |\n|---|---|---|\n| 設計形狀 | 不適用 | 純重構 |\n')
+    { const x = run0(['--report', '--root', P, '--today', '2026-11-29']), s = readRep()
+      ok('🔴 報告按月分段：2026-10 驗收退回 2、2026-11 上線後才發現 1', /\| 2026-10 \| 2 \| 0 \|/.test(s) && /\| 2026-11 \| 0 \| 1 \|/.test(s))
+      ok('🔴 同類再犯：樣本不足 2 次（#100、#101），點出還沒做成守衛的待辦 G-01', /樣本不足.*2.*#100、#101/.test(s) && /G-01/.test(s))
+      ok('🔴 逃逸明細列出來源案與「為什麼沒先抓到」', /#102.*站上關卡沒測跨年期別/.test(s))
+      ok('🔴 質詢閘警告處理統計：設計形狀被略過 3 次 ⇒ 列為常被略過（考慮調整規則）', /設計形狀 \| 2 \| 1 \| 3/.test(s) && /常被略過.*設計形狀/.test(s) && !/常被略過[^\n]*外部系統/.test(s))
+      ok('🔴 跨月後還沒給使用者看上個月 ⇒ stdout 提醒（2026-10）', x.code === 0 && /2026-10.*還沒給使用者看/.test(x.out) && /--mark-reviewed/.test(x.out)) }
+    { const x = run0(['--report', '--mark-reviewed', '--root', P, '--today', '2026-11-29'])
+      ok('--mark-reviewed ⇒ 記下已檢視到 2026-10、不再提醒', x.code === 0 && /reviewed: 2026-10/.test(readRep()) && !/還沒給使用者看/.test(x.out)) }
+    { const x = run0(['--report', '--root', P, '--today', '2026-11-30'])
+      ok('重產報告保留已檢視標記；同一個月不再提醒', /reviewed: 2026-10/.test(readRep()) && !/還沒給使用者看/.test(x.out)) }
+    { const x = run0(['--report', '--root', P, '--today', '2026-12-02'])
+      ok('到了 12 月 ⇒ 提醒 2026-11 還沒看', /2026-11.*還沒給使用者看/.test(x.out)) }
+    { mkdirSync(join(P, 'AI_Service', 'spec', 'c9'), { recursive: true })
+      const x = run0(['--report', '--case', join(P, 'AI_Service', 'spec', 'c9'), '--today', '2026-12-02'])
+      ok('--report --case <案子> ⇒ 從案子找到專案（工單閘結案時這樣叫）', x.code === 0 && /rework-report\.md/.test(x.out)) }
+    for (const d of ['c1', 'c2', 'c3', 'c9']) rmSync(join(P, 'AI_Service', 'spec', d), { recursive: true, force: true })
+    rmSync(rep, { force: true }); rmSync(join(t, ledgerFile), { force: true })
+  }
+
   // ── CLI ──
   const run = argv => { try { return { code: 0, out: execFileSync(process.execPath, [fileURLToPath(import.meta.url), ...argv], { encoding: 'utf8' }) } } catch (e) { return { code: e.status, out: String(e.stdout) } } }
   setCase(logOf('R1'), null)
@@ -480,6 +595,13 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     try { return execFileSync('git', ['-C', d ?? here, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim() } catch { return join(here, '..', '..', '..', '..') }
   }
   const root = resolve(arg('--root') || findRoot())
+  if (a.includes('--report')) {   // 報告不擋人：格式錯誤只提醒，exit 0
+    const x = writeReport(root, { today: arg('--today') || undefined, markReviewed: a.includes('--mark-reviewed') })
+    console.log(`✅ 已更新退回總帳報告：${x.out}${a.includes('--mark-reviewed') ? '（已記下給使用者看過）' : ''}`)
+    if (x.errors.length) console.log(`⚠ 總帳有 ${x.errors.length} 處格式問題，報告照列（跑 --check 看細節）`)
+    if (x.prompt) console.log(x.prompt)
+    process.exit(0)
+  }
   const stage = arg('--stage')
   if (caseDir && !['accept', 'done'].includes(stage)) { console.log('❌ --case 要搭配 --stage accept|done'); process.exit(2) }
   const gate = a.includes('--gate')

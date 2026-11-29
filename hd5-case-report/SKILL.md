@@ -182,5 +182,10 @@ description: 結案報告 ai-case-report.md（跨工單交接記憶，跟程式�
    這種列不算進來源案的 5.1／rework-log 列數，但跟驗收退回一起算「同類再犯」。修它的小問題案 `sa/bug-analysis.md` 寫了 `逃逸：是，來源 #NNN`，
    結案時總帳就要有這一列（`hd5-workflow`「上線後才發現的缺陷」）。（守衛：check-rework-ledger.mjs）
 7. **自己檢查**：`node <hd5-tools>/check-rework-ledger.mjs --check`（verify：總帳＋已結案的案子，含第 5 條）；`--check --gate` 是工單閘用的模式（不含第 5 條）；`--list` 列出每列、各根因類別次數，以及驗收退回與上線後才發現各幾列。
+8. 🔴 **結案前清掉質詢閘警告**（2026-11-29）：寫結案報告前跑 `& <hd5-tools>/validate-grill-gate.ps1 -Role close -CasePath <案子>`；exit 17 ⇒ 列出的警告逐項修掉，
+   或問過使用者後記進 `<案子>/gate-warnings.md`（`| 警告 | 處理 | 理由 |`，處理＝不適用／使用者同意略過（日期））。有工單系統時工單閘會自動再跑一次。（守衛：validate-grill-gate.ps1）
+9. 🔴 **退回總帳報告**（2026-11-29）：記完總帳後跑 `node <hd5-tools>/check-rework-ledger.mjs --report`，重產 `<AI_Service>/spec/rework-report.md`
+   （按月的驗收退回與逃逸、同類再犯、還沒做成守衛的待辦、各案警告處理統計與常被略過的類別）。有工單系統時，改驗收完成／驗收完成後上傳結案報告會自動重產。
+   輸出有「📋 …還沒給使用者看」⇒ 把報告的總覽、每月、同類再犯、逃逸、常被略過的警告給使用者看，看完跑 `--report --mark-reviewed`。（守衛：check-rework-ledger.mjs）
 
 相關：`hd5-workflow`（收尾順序）、`hd5-onsite-gate`（前一道關卡）、`hd5-no-hallucination`（只寫查得到的）、`hd5-grill`（拍板紀錄來源）。
