@@ -161,7 +161,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
 # 有用 Azure DevOps 工單，要一起裝工單工具
 &amp; ...\HD5Skills\install.ps1 -RepoRoot D:\work\MyRepo -Tracker azure-devops</code></pre>
       <p><code>-ProjectDir</code> 是「你會在哪個資料夾打開 Claude Code」，相對於 repo 根目錄。在 repo 根目錄打開就不用給。</p>
-      <p>裝完會自動跑幾支測試，確認 hook 能動。已經存在的檔案不會被覆蓋。</p>
+      <p>裝完會自動跑幾支測試，確認 hook 能動。這些測試在自己的暫存 repo 裡跑，不受專案設定影響（代理名稱、分支命名跟預設不同也照樣能過）；如果有測試沒過，就是套件本身的問題，請回報。已經存在的檔案不會被覆蓋。</p>
     </li>
     <li>
       <h4>在專案資料夾打開 Claude Code，請它導入</h4>
@@ -292,7 +292,7 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
   </div>
   <div class="note"><p><strong>你和套件都改過的小節，交給 AI 合併。</strong>這種小節（或第一次三方比對、還沒有基準時內容不同的小節）<code>-Update</code> 不會動，會列在 <code>AI_Service/onboard/agent-update.md</code>，每節附三個版本。在專案啟動 Claude Code 說「更新代理」，AI 會保留你的調整、採用套件的新規則，矛盾的地方問你；你同意才寫入。某個代理合併完，再跑一次：</p>
 <pre><code>&amp; ...\HD5Skills\install.ps1 -RepoRoot D:\work\MyRepo [-ProjectDir src\MyApp] -Update -AcceptAgents sa-expert</code></pre>
-<p>它把那個代理的基準設成目前範本，下次就不再列衝突。實作代理靠 <code>workflow.json</code> 的 <code>gateRole</code>（backend／frontend）對到範本，其他 gateRole 只提醒、不比對。</p></div>
+<p>它把那個代理的基準設成目前範本，下次就不再列衝突。如果這次是從暫存資料夾（臨時 clone 或副本）跑的套件，報告裡的指令會寫成 <code>&lt;HD5Skills 母版路徑&gt;</code>，請換成母版所在的資料夾。實作代理靠 <code>workflow.json</code> 的 <code>gateRole</code>（backend／frontend）對到範本，其他 gateRole 只提醒、不比對。</p></div>
   <div class="note warn"><p><code>-Update</code> 不能跟 <code>-Force</code> 一起用。<code>-Force</code> 會把代理和 <code>workflow.json</code> 也覆蓋回範本，等於把導入時調好的內容洗掉，除非你確定要重來，否則不要用。</p></div>
 </section>
 

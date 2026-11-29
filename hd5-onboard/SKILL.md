@@ -172,4 +172,5 @@ node <本 skill>/scripts/check-onboard.mjs --project <專案資料夾>
 2. 合併後的內容寫回該代理檔的那一節；「本專案技術架構重點」不動。給使用者看每一節的前後差異，**使用者同意才寫入**。
 3. 一個代理全部處理完，執行報告開頭那行指令（`install.ps1 … -Update -AcceptAgents <代理名>`）：
    把該代理的基準設成目前範本，衝突就不再列。不要手改 `agent-base/` 底下的檔。
+   套件是從暫存資料夾（臨時 clone／副本）執行時，指令寫成 `<HD5Skills 母版路徑>`：換成母版所在的資料夾再跑，不要用暫存路徑。
 4. 跑 `node <本 skill>/scripts/check-onboard.mjs --project <專案資料夾>` 確認代理檔還合格，回報改了哪些節。

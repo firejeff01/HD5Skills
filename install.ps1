@@ -242,13 +242,19 @@ if ($Update) {
     }
     $reportRel = "$aiRel/onboard/agent-update.md"; $reportF = Join-Path $proj $reportRel
     if ($agentConflicts.Count) {
-        $cmd = "& '$(Join-Path $kit 'install.ps1')' -RepoRoot '$RepoRoot'$(if ($ProjectDir) { " -ProjectDir '$ProjectDir'" }) -Update -AcceptAgents <代理名>"
+        # 報告會留在專案裡：套件從暫存資料夾執行（臨時 clone／副本）時不寫那個路徑，換成佔位字（11-29 king_wu 實測留下暫存路徑）
+        $tmpRoots = @([IO.Path]::GetTempPath(), $env:TEMP, $env:TMP, $(if ($env:LOCALAPPDATA) { Join-Path $env:LOCALAPPDATA 'Temp' })) | Where-Object { $_ } | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar }
+        $kitFull = [IO.Path]::GetFullPath($kit).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+        $kitInTemp = @($tmpRoots | Where-Object { $kitFull.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+        $kitShown = if ($kitInTemp) { '<HD5Skills 母版路徑>' } else { $kit }
+        $cmd = "& '$(Join-Path $kitShown 'install.ps1')' -RepoRoot '$RepoRoot'$(if ($ProjectDir) { " -ProjectDir '$ProjectDir'" }) -Update -AcceptAgents <代理名>"
         $sb = [Text.StringBuilder]::new()
         [void]$sb.AppendLine("# 代理檔待合併（install.ps1 -Update 產生，$(Get-Date -Format 'yyyy-MM-dd HH:mm')）")
         [void]$sb.AppendLine('')
         [void]$sb.AppendLine('下面每一節，專案與新範本都跟基準不同（或沒有基準可比），-Update 沒有自動改。照 `hd5-onboard`「更新代理」一節合併：')
         [void]$sb.AppendLine('保留專案自己的事實與調整、採用範本的新規則；給使用者看差異、同意才寫入。某個代理全部合併完後執行：')
         [void]$sb.AppendLine(''); [void]$sb.AppendLine('```powershell'); [void]$sb.AppendLine($cmd); [void]$sb.AppendLine('```'); [void]$sb.AppendLine('')
+        if ($kitInTemp) { [void]$sb.AppendLine('（這次的套件是從暫存資料夾執行的，`<HD5Skills 母版路徑>` 請換成 HD5Skills 母版所在的資料夾。）'); [void]$sb.AppendLine('') }
         $i = 0
         foreach ($g in ($agentConflicts | Group-Object Agent)) {
             [void]$sb.AppendLine("## $($g.Name)（.claude/agents/$($g.Name).md）"); [void]$sb.AppendLine('')

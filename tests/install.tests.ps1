@@ -123,6 +123,12 @@ $o = & node $chk --project $p 2>&1 | Out-String
 if ($LASTEXITCODE -ne 0) { Write-Host $o }
 Check '產物齊 ⇒ check-onboard 合格' ($LASTEXITCODE -eq 0 -and $o -match '合格')
 Check '全新安裝（代理都是 install 建的）⇒ 已有比對基準、不警告' ($o -notmatch '沒有三方比對基準')
+# 11-29 king_wu 實測：裝好的 hook 測試讀到專案自己的 workflow.json（開發分支 main、工作分支 feature/）就假失敗 ⇒ 套件測試要跟專案設定無關
+foreach ($ht in 'hooks/tests/main-edit-guard', 'hooks/tests/grill-gate', 'tests/validate-grill-gate', 'tests/verify-map') {   # install 裝完驗證跑的四支
+    $o = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $p "AI_Service/hd5-tools/$ht.tests.ps1") 2>&1 | Out-String -Width 4096
+    if ($o -notmatch 'ALL PASSED') { Write-Host $o }
+    Check "🔴 專案設定跟預設不同（main／feature/）⇒ 裝好的 $ht 測試照樣全過" ($o -match 'ALL PASSED' -and $o -notmatch 'FAIL ')
+}
 
 Write-Host '--- 導入前就有的代理：install 不存基準 ⇒ check-onboard 警告 ⇒ -Update -AcceptAgents all 建基準 ---'
 $r6 = New-Repo; New-Item -ItemType Directory -Force (Join-Path $r6 '.claude/agents') | Out-Null
@@ -208,6 +214,17 @@ Check '新範本多的節自動補上（接在「做法」後面）' ($x.Code -e
 Check '專案沒改過、範本改了 ⇒ 自動換成新版' ((Get-AgentNorm (Get-Sec $be '熔斷')) -ceq (Get-AgentNorm (Get-Sec ([IO.File]::ReadAllText($beTplF)) '熔斷')) -and $be -notmatch '舊的熔斷寫法')
 Check '兩邊都改 ⇒ 不動專案、列進 agent-update.md（附 -AcceptAgents 指令）' ($be -match '專案自己的回報格式' -and $x.Out -match '待合併衝突 1 節' -and (Test-Path $rep) -and [IO.File]::ReadAllText($rep) -match '## 回報（照這個格式）：專案與範本都改過' -and [IO.File]::ReadAllText($rep) -match '-AcceptAgents')
 Check '「本專案技術架構重點」不動' ($be -match 'Python 3\.12＋FastAPI')
+Check 'agent-update.md 的 -AcceptAgents 指令寫套件的實際路徑' ([IO.File]::ReadAllText($rep).Contains("& '$(Join-Path $kit 'install.ps1')'"))
+# 11-29 king_wu 實測：從暫存副本跑 -Update，報告留下暫存路徑 ⇒ 換成佔位字並說明
+$kitTmp = Join-Path ([IO.Path]::GetTempPath()) ('hd5kit_' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory $kitTmp | Out-Null
+Copy-Item -LiteralPath (Join-Path $kit 'install.ps1') -Destination $kitTmp
+Get-ChildItem -LiteralPath $kit -Directory -Filter 'hd5-*' | ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $kitTmp -Recurse }
+$baseKeep = [IO.File]::ReadAllBytes((Join-Path $ab 'agents/backend-expert.md'))
+$x = Run (Join-Path $kitTmp 'install.ps1') @('-RepoRoot', $r, '-ProjectDir', 'app', '-Update', '-SkipTests')
+$repT = [IO.File]::ReadAllText($rep)
+Check '🔴 套件從暫存資料夾執行 ⇒ 報告不寫暫存路徑、改寫 <HD5Skills 母版路徑> 並說明' ($x.Code -eq 0 -and -not $repT.Contains($kitTmp) -and $repT -match '<HD5Skills 母版路徑>[\\/]install\.ps1' -and $repT -match '從暫存資料夾執行')
+[IO.File]::WriteAllBytes((Join-Path $ab 'agents/backend-expert.md'), $baseKeep)
+Remove-Item -LiteralPath $kitTmp -Recurse -Force -ErrorAction SilentlyContinue
 Check '代理的新基準寫在 agent-base/agents/' ((Test-Path (Join-Path $ab 'agents/backend-expert.md')) -and [IO.File]::ReadAllText((Join-Path $ab 'agents/backend-expert.md')) -match '舊的回報格式')
 $beBytes = [IO.File]::ReadAllBytes($beF)
 $x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r, '-ProjectDir', 'app', '-Update', '-SkipTests')
