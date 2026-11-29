@@ -118,7 +118,7 @@ pwsh -File HD5Skills/tests/run-all.ps1 -Filter grill   # 只跑路徑含 grill �
 個別測試：
 
 ```powershell
-& ./HD5Skills/tests/install.tests.ps1                         # 安裝＋導入鏈（暫存 repo）
+& ./HD5Skills/tests/install.tests.ps1                         # 安裝＋導入鏈（暫存 repo）；含「專案設定跟預設不同時，裝好的驗證測試照樣全過」
 node HD5Skills/hd5-onboard/scripts/scan-repo.mjs --selftest
 node HD5Skills/hd5-onboard/scripts/check-onboard.mjs --selftest
 & ./HD5Skills/hd5-onboard/scripts/tests/agent-merge.tests.ps1      # 代理檔三方比對（-Update）

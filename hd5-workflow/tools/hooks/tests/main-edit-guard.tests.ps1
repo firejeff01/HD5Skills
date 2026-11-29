@@ -11,11 +11,18 @@ $script:fail = 0
 $script:selfExe = $($c = Get-Command pwsh -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $c.Source } else { (Get-Process -Id $PID).Path })
 function Check($name, $cond) { if ($cond) { Write-Host "  ok   $name" } else { Write-Host "  FAIL $name" -ForegroundColor Red; $script:fail++ } }
 function G { & git -C $script:repo @args 2>&1 | Out-Null; if ($LASTEXITCODE) { throw "git $args 失敗" } }
-# 測試裡的路徑寫 IMOCore/，跑之前換成本專案資料夾（新專案起手包複製過去也能跑）
-# 跟 hook 用同一套規則算專案前綴（_hd5-locate.ps1）；找不到 locate 時退回 IMOCore 舊規則
-$loc = @((Join-Path $PSScriptRoot '..\..\_hd5-locate.ps1'), (Join-Path $PSScriptRoot '..\..\..\AI_Service\agent\scripts\_hd5-locate.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if ($loc) { . $loc; $script:P = (Get-HD5Project -Start (Split-Path $hook -Parent)).Prefix }
-if ($null -eq $script:P) { $script:P = (& git -C $PSScriptRoot rev-parse --show-prefix 2>$null); $script:P = ([string]$script:P -replace '\\', '/') -replace '\.claude/hooks/tests/?$', '' }
+# 🔴 hook 一律複製進暫存 repo 再跑（11-29 king_wu 實測）：直接跑專案裡裝好的 hook，它會往上找到「專案自己的」workflow.json
+#   （實作代理叫 csharp-expert、開發分支 main…），套件測試就照專案設定判而假失敗。第一段不放 workflow.json ⇒ 走 hook 內建預設；第二段放測試自己的 workflow.json
+$locSrc = @((Join-Path $PSScriptRoot '..\..\_hd5-locate.ps1'), (Join-Path (Split-Path $hook -Parent) '_hd5-locate.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $locSrc) { Write-Host '  FAIL 找不到 _hd5-locate.ps1（hook 找專案要用）' -ForegroundColor Red; exit 1 }
+$script:srcHook = $hook
+function Install-TestHook([string]$toolsRel) {   # 跟安裝後一樣的位置：<專案>/AI_Service/hd5-tools/hooks/main-edit-guard.ps1
+    $hd = Join-Path $script:repo "$toolsRel/hooks"; New-Item -ItemType Directory -Force $hd | Out-Null
+    Copy-Item -LiteralPath $script:srcHook -Destination $hd; Copy-Item -LiteralPath $locSrc -Destination (Join-Path $script:repo "$toolsRel/_hd5-locate.ps1")
+    return (Join-Path $hd 'main-edit-guard.ps1')
+}
+# 測試裡的路徑寫 IMOCore/（專案在 repo 的子資料夾）
+$script:P = 'IMOCore/'
 function Fix([string]$rel) { return ($rel -replace '^IMOCore/', $script:P) }
 function W($rel, $text) { $rel = Fix $rel; $p = Join-Path $script:repo $rel; New-Item -ItemType Directory -Force (Split-Path $p -Parent) | Out-Null; [IO.File]::WriteAllText($p, $text, [Text.UTF8Encoding]::new($false)) }
 
@@ -28,6 +35,7 @@ W 'IMOCore/DIMP/ClientApp/scripts/run.mjs' '//'
 W 'IMOCore/IMO.Tests/ATests.cs' 'class ATests {}'
 W 'IMOCore/AI_Service/agent/scripts/x.ps1' '#'
 W 'IMOCore/AI_Service/spec/old-case/case_spec_content/spec_001.md' "## 5`n路線：四角色，高風險：否，理由：舊案（已在 origin/dev）"
+$hook = Install-TestHook 'IMOCore/AI_Service/hd5-tools'
 G add -A; G commit -q -m base
 G update-ref refs/remotes/origin/dev HEAD
 G checkout -q -b project_x
@@ -96,15 +104,11 @@ Check '不在 git repo 裡的檔 ⇒ 放行' ($r.Code -eq 0)
 Remove-Item -LiteralPath $script:repo -Recurse -Force -ErrorAction SilentlyContinue
 
 Write-Host '--- 分支規則讀 workflow.json（develop＝main、工作分支 feature/、沒有遠端）---'
-# hook 從自己的位置找 workflow.json ⇒ 把 hook 與 _hd5-locate.ps1 複製進暫存 repo（跟安裝後的位置一樣），測試不受本機專案設定影響
-$locSrc = @((Join-Path $PSScriptRoot '..\..\_hd5-locate.ps1'), (Join-Path (Split-Path $hook -Parent) '_hd5-locate.ps1')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-if (-not $locSrc) { Check '找得到 _hd5-locate.ps1（分支規則測試需要）' $false } else {
+if ($true) {
     $script:repo = Join-Path ([IO.Path]::GetTempPath()) ('mainedit2_' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force $script:repo | Out-Null
     G init -q -b main; G config user.email t@t; G config user.name t; G config core.autocrlf false
-    $hd = Join-Path $script:repo 'AI_Service/hd5-tools/hooks'; New-Item -ItemType Directory -Force $hd | Out-Null
-    Copy-Item -LiteralPath $hook -Destination $hd; Copy-Item -LiteralPath $locSrc -Destination (Join-Path $script:repo 'AI_Service/hd5-tools/_hd5-locate.ps1')
-    $savedHook = $hook; $hook = Join-Path $hd 'main-edit-guard.ps1'; $savedP = $script:P; $script:P = ''
+    $hook = Install-TestHook 'AI_Service/hd5-tools'; $savedP = $script:P; $script:P = ''
     $wfJson = @{ paths = @{ aiService = 'AI_Service'; tools = 'AI_Service/hd5-tools' }; branches = @{ develop = 'main'; workBranchPrefix = 'feature/' }
         productCode = @{ extensions = @('.cs', '.vue', '.ts'); excludeDirs = @('AI_Service/', '.claude/', 'scripts/', '**/generated/') }
         roleHints = @(@{ agent = 'qa-expert'; pathHints = @('tests/', 'test/') })
@@ -145,7 +149,7 @@ if (-not $locSrc) { Check '找得到 _hd5-locate.ps1（分支規則測試需要�
     W 'AI_Service/spec/m/case_spec_content/spec_001.md' "路線：小問題，高風險：否，理由：合併帶進來"
     $r = Invoke-Hook 'Edit' 'src/Api/A.cs'
     Check 'develop（main）分支 ⇒ 放行' ($r.Code -eq 0)
-    $hook = $savedHook; $script:P = $savedP
+    $script:P = $savedP
     Remove-Item -LiteralPath $script:repo -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Host ''
