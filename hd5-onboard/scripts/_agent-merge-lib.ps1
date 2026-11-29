@@ -6,7 +6,7 @@
   每一節的判定（Norm 後比較：行尾空白、CRLF、節尾空行不算差異）：
     專案＝範本                     ⇒ 不動
     專案沒這節、基準也沒有這節     ⇒ 範本新加的 ⇒ 插入（接在範本裡前一節的後面）
-    專案沒這節、根本沒有基準       ⇒ 衝突、不插入，點名專案裡標題相近的節（可能是同義節；2026-11-28 IMOCore 實測會重複）
+    專案沒這節、根本沒有基準       ⇒ 衝突、不插入，只點名有把握的同義節；結果另帶 ProjectOnly（專案獨有的節），報告列給合併的人逐一對照（2026-11-28 IMOCore、11-29 king_wu 實測）
     專案沒這節、基準有             ⇒ 專案刪掉的 ⇒ 範本沒改就不管；範本改了列衝突
     專案＝基準、範本改了           ⇒ 換成範本
     專案改過、範本＝基準           ⇒ 保留專案的
@@ -47,16 +47,37 @@ function Split-AgentSections([string]$text) {
     return , $list
 }
 
-# 標題相近：兩個標題（去掉標點、空白、括號內的補充）共有的字 ≥ 2，且佔較短那個的 40% 以上；最多回傳 2 個，最像的在前
+# 標題相近（可能是同義節）——只點有把握的，寧缺勿錯（2026-11-29 king_wu 實測：只看共用的字，「測試」「格式」這種常見詞會誤點、用字不同的同義節又漏）：
+#   1. 兩邊都寫「階段 N」且 N 相同（「六階段」＝共六個階段，不算）
+#   2. 一邊的核心字（去掉括號補充、標點、數字）整段出現在另一邊（報告 ⊂ 紀錄與報告）；短的（2～4 字）依序出現在不長於兩倍的另一邊也算（新原則 ⊂ 新的原則）
+#   3. 共用的相鄰兩字 ≥ 2 組，且佔較短那邊的 1/3 以上（技術版 Gherkin 格式 ↔ 工程師版 Gherkin；假訊號 ↔ 第五原則：假訊號）
+#   最多回傳 2 個，最像的在前。認不出的（標題用字完全不同）交給合併的人對照「專案獨有的節」清單。
+function Get-AgentStage([string]$s) {
+    $m = [regex]::Match($s, '階段\s*([一二三四五六七八九十]+|\d+)')
+    if (-not $m.Success) { return $null }
+    $v = $m.Groups[1].Value; $n = '一二三四五六七八九十'.IndexOf($v)
+    if ($v -match '^\d+$') { return [int]$v } elseif ($v.Length -eq 1 -and $n -ge 0) { return $n + 1 } else { return $v }
+}
 function Get-AgentSimilarHeadings([string]$Heading, [string[]]$Candidates) {
     $core = { param($s) (($s -replace '[（(][^）)]*[）)]', '') -replace '[\s\p{P}\p{S}\d]', '').ToLowerInvariant() }
-    $a = & $core $Heading; if ($a.Length -lt 2) { return @() }
-    $aSet = @($a.ToCharArray() | Select-Object -Unique)
+    $grams = { param($s) $h = @{}; for ($i = 0; $i -lt $s.Length - 1; $i++) { $h[$s.Substring($i, 2)] = 1 }; $h }
+    $inOrder = { param($short, $long) $j = 0; foreach ($ch in $long.ToCharArray()) { if ($j -lt $short.Length -and $ch -eq $short[$j]) { $j++ } }; $j -eq $short.Length }
+    $a = & $core $Heading; $aSt = Get-AgentStage $Heading; $aG = & $grams $a
     $scored = foreach ($c in @($Candidates)) {
-        $b = & $core $c; if ($b.Length -lt 2) { continue }
-        $shared = @($b.ToCharArray() | Select-Object -Unique | Where-Object { $aSet -contains $_ }).Count
-        $ratio = $shared / [Math]::Min($a.Length, $b.Length)
-        if ($shared -ge 2 -and $ratio -ge 0.4) { [pscustomobject]@{ Heading = $c; Score = $ratio + $shared / 100 } }
+        $b = & $core $c; $bSt = Get-AgentStage $c
+        $score = 0
+        if ($null -ne $aSt -and $null -ne $bSt -and $aSt -eq $bSt) { $score = 3 }
+        elseif ($a.Length -ge 2 -and $b.Length -ge 2) {
+            $s, $l = if ($a.Length -le $b.Length) { $a, $b } else { $b, $a }
+            if ($l.Contains($s)) { $score = 2 }
+            elseif ($s.Length -le 4 -and $l.Length -le 2 * $s.Length -and (& $inOrder $s $l)) { $score = 2 }
+            else {
+                $bG = & $grams $b; $shared = @($aG.Keys | Where-Object { $bG.ContainsKey($_) }).Count
+                $ratio = $shared / [Math]::Max(1, [Math]::Min($aG.Count, $bG.Count))
+                if ($shared -ge 2 -and $ratio -ge 0.33) { $score = 1 + $ratio }
+            }
+        }
+        if ($score) { [pscustomobject]@{ Heading = $c; Score = $score } }
     }
     return @($scored | Sort-Object Score -Descending | Select-Object -First 2 | ForEach-Object { $_.Heading })
 }
@@ -77,12 +98,13 @@ function Merge-AgentSections {
     $secB = if ($hasBase) { Split-AgentSections $Base } else { $null }
     $map = { param($l) $h = @{}; foreach ($s in $l) { $h[$s.Key] = $s }; $h }
     $Pm = & $map $secP; $Tm = & $map $secT; $Bm = if ($hasBase) { & $map $secB } else { @{} }
-    $res = [pscustomobject]@{ Text = $Project; BaseText = $null; Changed = $false; Updated = @(); Added = @(); Removed = @(); Conflicts = @(); Notes = @() }
+    $res = [pscustomobject]@{ Text = $Project; BaseText = $null; Changed = $false; Updated = @(); Added = @(); Removed = @(); Conflicts = @(); Notes = @(); ProjectOnly = @() }
     if ($Accept) { $res.BaseText = Join-AgentSections $secT; return $res }
 
     $out = [Collections.Generic.List[object]]::new(); foreach ($s in $secP) { $out.Add($s) }
     # 專案獨有的節（範本沒有這個標題）：沒有基準時拿來找「標題不同的同義節」
     $projOnly = @($secP | Where-Object { $_.Key -ne '' -and -not $Tm.ContainsKey($_.Key) -and $script:AgentProtectedHeadings -notcontains $_.Heading } | ForEach-Object { $_.Heading })
+    $res.ProjectOnly = $projOnly
     $newBase = [Collections.Generic.List[object]]::new()
     $idx = { param($k) for ($i = 0; $i -lt $out.Count; $i++) { if ($out[$i].Key -ceq $k) { return $i } }; return -1 }
     $label = { param($k) if ($k -eq '') { '（前言）' } else { "## $k" } }
@@ -104,7 +126,8 @@ function Merge-AgentSections {
                 # 沒有基準：分不出「範本新加的」還是「專案用別的標題寫了同一件事」⇒ 不插入，列衝突並點名標題相近的節（2026-11-28 IMOCore 實測）
                 $like = @(Get-AgentSimilarHeadings -Heading $t.Heading -Candidates $projOnly)
                 $why = '沒有基準可比（這個專案第一次做三方比對）：專案沒有這一節（範本有）' +
-                    $(if ($like.Count) { "；專案裡標題相近的節：$(($like | ForEach-Object { "## $_" }) -join '、')（可能是同義節，合併時二選一，不要兩節並存）" } else { '' })
+                    $(if ($like.Count) { "；專案裡標題相近的節：$(($like | ForEach-Object { "## $_" }) -join '、')（可能是同義節，合併時二選一，不要兩節並存）" }
+                      else { '；工具比對不出同義節（標題用字不同時認不出）：合併前把本代理的「專案獨有的節」逐一對照，寫同一件事的就二選一，不要兩節並存' })
                 & $conflict $k $why '' '' $t.Text
                 continue
             }

@@ -57,6 +57,23 @@ Check 'IMOCore 實例：小問題模式（spec_001…）← 小問題模式（�
 Check 'IMOCore 實例：這個環境會給你假訊號 ← 第五原則：假訊號' ((Get-AgentSimilarHeadings '🔴 這個環境會給你假訊號（守衛：無）' @('第五原則：假訊號', '驗島', '開工前')) -contains '第五原則：假訊號')
 Check 'IMOCore 實例：回報（照這個格式）← 回報格式（強制）' ((Get-AgentSimilarHeadings '回報（照這個格式）' @('回報格式（強制）', '熔斷')) -contains '回報格式（強制）')
 Check '不相干的不配：程式設計原則 ↛ 本專案技術架構重點／開工前／做法' (@(Get-AgentSimilarHeadings '程式設計原則' @('本專案技術架構重點', '開工前（每次都做）', '做法', '不做')).Count -eq 0)
+# 2026-11-29 king_wu 實測（範本標題 ← 專案標題）：只共用「測試」「格式」這種常見詞會誤點名；同一個「階段 N」、標題被包含、共用 ≥2 段才算
+$kwQa = @('0. 先讀這些（每次開工都要）', '1. 硬性原則（違反就是錯的產出）', '2. 工作順序', '3. 斷言要驗到東西', '4. 端對端測試（`@e2e`）', '5. 資安與租戶隔離（固定要做，不必等 feature 寫）', '6. 紀錄與報告', '7. 提交', '8. 完成前自我檢查', '9. 回報格式', 'HD5 的兩次派發（實作前／實作後）', '測試範圍（逐次遞減與 S-235）')
+$kwSa = @('0. 先讀這些（每次開工都要）', '1. 階段一：技術對照表', '2. 階段二：工程師版 Gherkin', '3. 階段三：Step Definitions 骨架', '4. 疑義清單', '5. 完成前自我檢查', '6. 回報格式', '7. 補充規則（2026-11-17 試做後修訂；與前面不一致時以本節為準）', '8. 兩種工作模式（鋪開到整個上下文時使用）')
+Check '🔴 king_wu C-17：測試計畫書格式（階段二）不誤點 9. 回報格式／測試範圍（只共用「格式」「測試」）' (@(Get-AgentSimilarHeadings '測試計畫書格式（階段二）' $kwQa).Count -eq 0)
+Check '🔴 king_wu C-18：安全性測試（階段五）不誤點 測試範圍／4. 端對端測試' (@(Get-AgentSimilarHeadings '安全性測試（階段五）' $kwQa).Count -eq 0)
+Check 'king_wu C-19：報告（階段六）← 6. 紀錄與報告（標題被包含）' ((@(Get-AgentSimilarHeadings '報告（階段六）' $kwQa) -join '|') -eq '6. 紀錄與報告')
+Check '🔴 king_wu C-27：掃描目標（階段一）← 1. 階段一：技術對照表（同一個階段）' ((@(Get-AgentSimilarHeadings '掃描目標（階段一）' $kwSa) -join '|') -eq '1. 階段一：技術對照表')
+Check '🔴 king_wu C-28：技術版 Gherkin 格式（階段二）只點 2. 階段二：工程師版 Gherkin，不帶 6. 回報格式' ((@(Get-AgentSimilarHeadings '技術版 Gherkin 格式（階段二）' $kwSa) -join '|') -eq '2. 階段二：工程師版 Gherkin')
+Check '「六階段」是「共六個階段」不是第六階段：核心職責（六階段）不配任何節' (@(Get-AgentSimilarHeadings '核心職責（六階段）' ($kwQa + @('報告（階段六）'))).Count -eq 0)
+# 認不出的同義節（標題用字完全不同，例 執行流程 ↔ 2. 工作順序）：不亂猜，改列「專案獨有的節」交給合併的人對照
+$pKw = Doc @($pre, "## 做法`n`n- 舊做法", "## 2. 工作順序`n`n- 專案的流程", "## 9. 回報格式`n`n- 專案回報", $stack)
+$tKw = Doc @($pre, "## 做法`n`n- 舊做法", "## 執行流程`n`n- 範本流程", "## 回報`n`n- 範本回報", $stackTpl)
+$mKw = Merge-AgentSections -Project $pKw -Template $tKw -Base $null
+$cFlow = @($mKw.Conflicts | Where-Object Key -eq '執行流程')[0]
+Check '🔴 比對不出同義節 ⇒ 理由請合併的人對照「專案獨有的節」，不點名' ($cFlow.Reason -match '專案獨有的節' -and $cFlow.Reason -notmatch '##')
+Check '🔴 結果帶出專案獨有的節（範本沒有的標題；技術架構重點不算）' ((@($mKw.ProjectOnly) -join '|') -eq '2. 工作順序|9. 回報格式')
+Check '點得出的照樣點名（回報 ← 9. 回報格式）' (@($mKw.Conflicts | Where-Object Key -eq '回報')[0].Reason -match '## 9\. 回報格式')
 Check '🔴 沒有基準又有衝突 ⇒ 不建基準（BaseText＝空）' ($null -eq $m6.BaseText)
 $m7 = Merge-AgentSections -Project $m6.Text -Template $tpl -Base $m6.BaseText
 Check '第二次跑（還是沒有基準）⇒ 照樣只列衝突、不會補插' (-not $m7.Changed -and $m7.Conflicts.Count -eq 3)

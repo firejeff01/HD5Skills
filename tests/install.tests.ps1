@@ -237,10 +237,13 @@ Check '接受後再跑 ⇒ 沒有衝突、專案的回報保留' ($x.Code -eq 0 
 $feF = Join-Path $p '.claude/agents/frontend-expert.md'
 Remove-Item -LiteralPath (Join-Path $ab 'agents/frontend-expert.md'), (Join-Path $ab 'templates/frontend-expert.template.md') -ErrorAction SilentlyContinue
 $cur = [IO.File]::ReadAllText($feF); $cur = Set-Sec $cur '程式設計原則' $null; $cur = Set-Sec $cur '不做' "## 不做`n`n- 專案自己的不做清單"
+$cur = $cur.TrimEnd() + "`n`n## 9. 寫元件的守則`n`n- 專案自己寫的（可能跟範本的程式設計原則是同一件事）`n"
 [IO.File]::WriteAllText($feF, $cur.Replace("`n", "`r`n"), [Text.UTF8Encoding]::new($false))
 $x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r, '-ProjectDir', 'app', '-Update', '-SkipTests')
 $fe = [IO.File]::ReadAllText($feF)
 Check '🔴 沒有基準：缺的節不插入、和內容不同的節一起列衝突，專案檔不動（保留 CRLF）' ($x.Code -eq 0 -and $fe -notmatch '## 程式設計原則' -and $fe -match '專案自己的不做清單' -and $fe -notmatch '(?<!\r)\n' -and $x.Out -match '待合併衝突 2 節' -and [IO.File]::ReadAllText($rep) -match 'frontend-expert' -and [IO.File]::ReadAllText($rep) -match '專案沒有這一節')
+$repT = [IO.File]::ReadAllText($rep)
+Check '🔴 報告列出這個代理「專案獨有的節」（給比對不出同義節的衝突對照，2026-11-29）' ($repT -match '專案獨有的節' -and $repT -match '9\. 寫元件的守則')
 Check '🔴 沒有基準又有衝突 ⇒ 不建基準、提醒合併完跑 -AcceptAgents' (-not (Test-Path (Join-Path $ab 'agents/frontend-expert.md')) -and $x.Out -match '先不建基準')
 $x = Run (Join-Path $kit 'install.ps1') @('-RepoRoot', $r, '-ProjectDir', 'app', '-Update', '-SkipTests')
 Check '再跑一次（還是沒有基準）⇒ 照樣不插入、衝突照列' ($x.Code -eq 0 -and [IO.File]::ReadAllText($feF) -notmatch '## 程式設計原則' -and $x.Out -match '待合併衝突 2 節')
