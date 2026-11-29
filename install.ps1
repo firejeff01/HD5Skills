@@ -236,7 +236,7 @@ if ($Update) {
         }
         if ($accept) { $agentNotes.Add("$($pr.Agent)：已接受（基準設成目前範本，專案檔不動）") }
         foreach ($n in $m.Notes) { $agentNotes.Add("$($pr.Agent)：$n") }
-        foreach ($c in $m.Conflicts) { $agentConflicts.Add([pscustomobject]@{ Agent = $pr.Agent; C = $c }) }
+        foreach ($c in $m.Conflicts) { $agentConflicts.Add([pscustomobject]@{ Agent = $pr.Agent; C = $c; ProjectOnly = @($m.ProjectOnly) }) }
         if ($null -ne $m.BaseText) { [void](& $writeIfDiff $bf $m.BaseText $false) }
         else { $agentNotes.Add("$($pr.Agent)：沒有基準又有衝突，先不建基準（避免下次把沒插入的節當成範本新加的插進去）；合併完跑 -AcceptAgents $($pr.Agent) 才建") }
     }
@@ -258,6 +258,12 @@ if ($Update) {
         $i = 0
         foreach ($g in ($agentConflicts | Group-Object Agent)) {
             [void]$sb.AppendLine("## $($g.Name)（.claude/agents/$($g.Name).md）"); [void]$sb.AppendLine('')
+            # 專案獨有的節（範本沒有這些標題）：「專案沒有這一節」的衝突，工具只點得出標題相近的；用字不同的同義節要合併的人逐一對照（2026-11-29 king_wu 實測）
+            $only = @($g.Group[0].ProjectOnly)
+            if ($only.Count -and @($g.Group | Where-Object { $_.C.Reason -match '專案沒有這一節' }).Count) {
+                $onlyTxt = ($only | ForEach-Object { '`## ' + $_ + '`' }) -join '、'
+                [void]$sb.AppendLine("**專案獨有的節**（範本沒有這些標題；對照下面「專案沒有這一節」的衝突，寫同一件事的二選一）：$onlyTxt"); [void]$sb.AppendLine('')
+            }
             foreach ($x in $g.Group) {
                 $i++; $c = $x.C
                 [void]$sb.AppendLine("### C-$('{0:D2}' -f $i) $($c.Label)：$($c.Reason)"); [void]$sb.AppendLine('')
