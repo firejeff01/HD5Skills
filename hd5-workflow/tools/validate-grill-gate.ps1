@@ -91,6 +91,10 @@ if (Test-Path -LiteralPath $locate) {
     if (-not $proj.Workflow) { $proj = Get-HD5Project -Start $PSScriptRoot @noGit }
     $wf = $proj.Workflow
 }
+# 結案前（-Role close，2026-11-29 使用者拍板）：照 qa 的檢查跑（功能地圖除外，那是開工前的輸入），
+# 還沒修掉、也沒記進 <案子>/gate-warnings.md 的警告 ⇒ exit 17。工單閘改待驗收／驗收完成、上傳結案報告時自動跑；沒有工單系統時 hd5-case-report 寫報告前跑
+$closing = $Role -eq 'close'
+if ($closing) { $Role = 'qa' }
 $implRoles = @{}   # 名稱（含別名）→ 正式 gateRole
 if ($wf -and $wf.implementers) {
     foreach ($i in @($wf.implementers)) {
@@ -158,6 +162,11 @@ if (-not [string]::IsNullOrWhiteSpace($SkipRoute)) {
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $resolvedCase 'case_spec_content') -Filter 'spec_*.md' -File -ErrorAction SilentlyContinue)) {
         $m = [regex]::Match((Get-Content -Raw -LiteralPath $f.FullName -Encoding UTF8), '(?m)^[\s>*-]*\**路線\**\s*[:：]\s*\**\s*(四角色|PM\s*端已完成|小問題)[^\r\n]*')
         if ($m.Success) { $route = ($m.Groups[1].Value -replace '\s', ''); $routeLine = $m.Value; break }
+    }
+    if (-not $route -and $closing) {
+        # 舊案（本規則生效前建的、沒寫路線）：派代理時本來就用 -SkipRoute，那些警告不會出現 ⇒ 結案不查，不讓 exit 8 擋住舊案結案
+        Write-Output "GRILL_GATE=pass role=close route=none（舊案沒寫路線，結案不查警告）"
+        exit 0
     }
     if (-not $route) {
         Write-Error ("GRILL_GATE=fail role=$Role route: case_spec_content/spec_001.md 沒有寫路線。建案時主對話要寫一行「路線：四角色｜PM 端已完成｜小問題，理由：…」" +
@@ -422,7 +431,7 @@ if ($risk -eq '是' -and $isDownstream) {
 
 # ── 2. 功能地圖閘（PG／QA 開工前；-Skip 不跳過這一段）───────────────────────
 $featureNote = ''
-if ($isDownstream) {
+if ($isDownstream -and -not $closing) {
     if (-not [string]::IsNullOrWhiteSpace($SkipFeatureMap)) {
         $featureNote = " feature-map=skip reason=$SkipFeatureMap"
     } else {
@@ -463,12 +472,48 @@ if ($isDownstream) {
     }
 }
 
-# 警告摘要（2026-11-28）：警告種類變多，放行訊息一長就容易被略過 ⇒ 先一行摘要（幾項、哪幾類），再逐項編號
-if ($gateWarnings.Count) {
-    $kinds = @($gateWarnings | ForEach-Object { ($_ -split '：', 2)[0] } | Select-Object -Unique)
-    Write-Output "grill-gate 警告摘要：共 $($gateWarnings.Count) 項（$($kinds -join '、')）——不擋，但每項都要處理或跟使用者說明，不要略過"
-    $i = 0
-    foreach ($w in $gateWarnings) { $i++; Write-Output "grill-gate 警告：[$i/$($gateWarnings.Count)] $w" }
+# 警告處理表（2026-11-29）：<案子>/gate-warnings.md 的表格 | 警告 | 處理 | 理由 |，處理＝不適用／使用者同意略過（日期），理由不可空。
+# 記了的警告派代理時不再逐項印（一行帶過），結案時不擋；沒記的派代理照樣只警告，結案（-Role close）擋 exit 17。
+$kindOf = { param($w) ($w -split '：', 2)[0] }
+$handled = @{}; $badRows = @()
+$gwPath = Join-Path $resolvedCase 'gate-warnings.md'
+if (Test-Path -LiteralPath $gwPath) {
+    foreach ($line in @(Get-Content -LiteralPath $gwPath -Encoding UTF8)) {
+        if (-not $line.TrimStart().StartsWith('|')) { continue }
+        $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+        if ($cells.Count -lt 3 -or $cells[0] -eq '警告' -or $cells[0] -match '^:?-{2,}') { continue }
+        if ($cells[1] -match '^(不適用|使用者同意略過)' -and $cells[2]) { $handled[$cells[0]] = "$($cells[1])：$($cells[2])" }
+        else { $badRows += "「$($cells[0])」" + $(if ($cells[1] -notmatch '^(不適用|使用者同意略過)') { '處理欄要寫「不適用」或「使用者同意略過（日期）」' } else { '理由是空的' }) }
+    }
 }
-Write-Output "GRILL_GATE=pass role=$Role $routeNote $grillNote$riskNote$featureNote"
+$open = @($gateWarnings | Where-Object { -not $handled.ContainsKey((& $kindOf $_)) })
+$done = @($gateWarnings | Where-Object { $handled.ContainsKey((& $kindOf $_)) })
+$doneKinds = @($done | ForEach-Object { & $kindOf $_ } | Select-Object -Unique)
+$howTo = "修掉，或確定不適用就在 <案子>/gate-warnings.md 記一列 | 警告類別 | 不適用｜使用者同意略過（日期） | 理由 |"
+$roleOut = if ($closing) { 'close' } else { $Role }
+
+if ($closing) {
+    if ($open.Count) {
+        $kinds = @($open | ForEach-Object { & $kindOf $_ } | Select-Object -Unique)
+        foreach ($w in $open) { Write-Output "grill-gate 警告（結案前還沒處理）：$w" }
+        if ($badRows.Count) { Write-Output "grill-gate 處理表不算數：$($badRows -join '；')" }
+        Write-Error ("GRILL_GATE=fail role=close warnings: 還有 $($open.Count) 項警告還沒處理（$($kinds -join '、')）。$howTo" +
+            $(if ($badRows.Count) { "。gate-warnings.md 有列不算數：$($badRows -join '；')" } else { '' }))
+        exit 17
+    }
+    $note = if ($doneKinds.Count) { " warnings-handled=$($doneKinds -join ',')" } else { '' }
+    Write-Output "GRILL_GATE=pass role=close $routeNote $grillNote$riskNote$note"
+    exit 0
+}
+
+# 警告摘要（2026-11-28）：警告種類變多，放行訊息一長就容易被略過 ⇒ 先一行摘要（幾項、哪幾類），再逐項編號
+if ($open.Count) {
+    $kinds = @($open | ForEach-Object { & $kindOf $_ } | Select-Object -Unique)
+    Write-Output "grill-gate 警告摘要：共 $($open.Count) 項（$($kinds -join '、')）——現在不擋，但結案前沒處理會擋（工單閘／-Role close）。$howTo"
+    $i = 0
+    foreach ($w in $open) { $i++; Write-Output "grill-gate 警告：[$i/$($open.Count)] $w" }
+}
+if ($doneKinds.Count) { Write-Output "grill-gate 已記處理：$($done.Count) 項（$($doneKinds -join '、')；gate-warnings.md）" }
+if ($badRows.Count) { Write-Output "grill-gate 警告：gate-warnings.md 有列不算數：$($badRows -join '；')" }
+Write-Output "GRILL_GATE=pass role=$roleOut $routeNote $grillNote$riskNote$featureNote"
 exit 0

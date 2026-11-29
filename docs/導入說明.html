@@ -273,6 +273,8 @@ footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px;color:v
   <h3>日常使用</h3>
   <ul>
     <li><strong>Codex 沒有 hook。</strong>Claude 會被 hook 自動擋，Codex 只能靠紀律：派角色之前要自己跑一次質詢閘（<code>validate-grill-gate.ps1</code>）。這條 AGENTS.md 裡會寫明。</li>
+    <li><strong>質詢閘的警告結案前要清掉。</strong>派代理時印的警告（例如 SA 沒寫「設計形狀」）當下不擋，但改待驗收、驗收完成或上傳結案報告時會擋。每一項要嘛補好，要嘛 AI 會先問你，你同意後在案子資料夾的 <code>gate-warnings.md</code> 記一列「不適用」或「使用者同意略過（日期）」加理由。記了的項目之後派代理也不會再重複出現。</li>
+    <li><strong>每次結案會自動更新退回總帳報告。</strong><code>AI_Service/spec/rework-report.md</code> 按月統計驗收退回和上線後才發現的問題、同一類問題重複幾次、哪些警告常被略過。跨月後第一次結案時，AI 會把上個月的摘要拿給你看。某類警告常被略過，代表那條規則可能不適合這個專案，可以一起討論要不要調整。</li>
     <li><strong>真的要主對話直接改程式時</strong>，在案子的 <code>spec_001.md</code> 寫一行「主對話直接改：理由（使用者 MM-DD 同意）」，hook 就會放行。</li>
     <li><strong>新增 🔴 規則時要標守衛。</strong>格式是「（守衛：守衛名稱）」，沒有守衛就寫「無（理由）」。對帳工具 <code>check-guard-refs.mjs</code> 會擋沒標的規則。</li>
     <li><strong>防毒或沙箱軟體可能影響 hook。</strong>有些端點防護（例 COMODO）會把程式寫出的檔案隔離，造成「檔案明明在卻說不存在」或測試偶發失敗。遇到時先懷疑環境，不要急著改套件。所以安裝要在已開的 PowerShell 7 視窗裡用 <code>&amp; ...\install.ps1</code> 執行，不要用 <code>pwsh -File install.ps1</code> 另開程序；裝完到專案資料夾確認 <code>.claude/skills/hd5-workflow</code> 真的在。hook 範本也已改用 <code>pwsh -Command</code> 執行。根本解法是請 IT 把開發用資料夾或 pwsh、node 設為排除。</li>
