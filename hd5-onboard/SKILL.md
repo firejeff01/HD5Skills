@@ -25,7 +25,7 @@ node <本 skill>/scripts/scan-repo.mjs --root <repo 根> [--project <專案資�
 
 🔴 **沒進版控的入口檔（被 git 忽略、沒 commit）是個人檔**：只在那台電腦、那個資料夾，別的 worktree／clone 沒有，導入後卻會跟新的 AGENTS.md 疊在一起被讀
 （Codex 從 repo 根一路往下疊載每層 AGENTS.md；Claude 往上讀每層 CLAUDE.md）。導入只在一份 checkout 做，**其他 worktree 的個人檔不先處理就會一直留著**。
-掃描列出的每一份都要讀，規則照第 4 步寫進去向表；要不要刪由使用者決定（scan.md 的「要問使用者」有這一題）。（守衛：scan-repo.mjs 列出、check-onboard.mjs 警告）
+掃描列出的每一份都要讀，規則照第 4 步寫進去向表；要不要刪由使用者決定（scan.md 的「要問使用者」有這一題）。（守衛：scan-repo.mjs、check-onboard.mjs）
 
 🔴 **掃描完第一件事：問使用者分支怎麼命名**（開發分支、工作分支前綴、測試／正式分支、AI 可以 push 哪些），用選擇題；
 建議選項的來源依序：`scan.json` 的 `git.branchHintsFromDocs`（掃描從 README／CONTRIBUTING 等文件抓到的分支命名，附出處）→ 掃到的實際分支；

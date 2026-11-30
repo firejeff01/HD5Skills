@@ -41,5 +41,17 @@ foreach ($f in $text) {
 }
 Check "$($text.Count) 個文字檔沒有控制字元" ($bad.Count -eq 0) $bad
 
+Write-Host '--- 套件文件的「守衛：」標記，導入後專案的守衛對帳看得懂（2026-11-29）---'
+# install 把 hd5-*/SKILL.md 裝進專案，專案的 check-guard-refs --check 會掃——標記寫成「xxx.mjs 列出」「hd5-workitem 工單閘」
+# 檢查器看不懂，導入後每個專案都紅（IMOCore 導入 493e4e7：8 處）。細節在 tests/kit-guard-refs.mjs。
+$node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $node) { Check '找得到 node（kit-guard-refs.mjs 要用）' $false }
+else {
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $gr = @(& $node.Source (Join-Path $kit 'tests/kit-guard-refs.mjs') 2>&1 | ForEach-Object { "$_" })
+    $grCode = $LASTEXITCODE; $ErrorActionPreference = $eap
+    Check '套件文件的守衛標記都看得懂' ($grCode -eq 0 -and ($gr -join "`n") -match '(?m)ALL PASSED\s*$') @($gr | Where-Object { $_ -match '^\s+\S' -and $_ -notmatch '^\s+ok\s' })
+}
+
 Write-Host ''
 if ($script:fail) { Write-Host "FAILED: $($script:fail)" -ForegroundColor Red; exit 1 } else { Write-Host 'ALL PASSED' -ForegroundColor Green; exit 0 }
