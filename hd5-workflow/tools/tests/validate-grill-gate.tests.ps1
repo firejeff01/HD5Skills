@@ -191,6 +191,21 @@ foreach ($exe in @($selfExe)) {
     Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：SA 已修正後可進 PG" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 對抗輪處理完 ⇒ pass 並列出檔名" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review\.md')
+    # 2026-12-05（#2333）：結論「不通過」、或最新一輪不通過時舊輪檔不可放行
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nF-01 已查證：漏列`n對抗結論：不通過（P0 0／P1 4／P2 8）" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 對抗結論「不通過」（內文有已查證）⇒ exit 11" ($r.Code -eq 11)
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R2.md') "# 對抗輪 R2`nF-01 已解決`n對抗結論：通過" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 最新一輪 R2 通過（R1 不通過留著）⇒ pass 並列出 R2" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review_R2\.md')
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R10.md') "# 對抗輪 R10`n對抗結論：不通過（P0 1／P1 0／P2 0）" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 輪次數字比大小：R10 不通過蓋過 R2 通過 ⇒ exit 11" ($r.Code -eq 11 -and $r.Out -match 'adversarial-review_R10')
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R10b.md') "# 對抗輪 R10b`nG-01 已修正`n對抗結論：通過" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag R10b 晚於 R10 ⇒ pass" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review_R10b\.md')
+    Remove-Item (Join-Path $rc.Case 'sa\adversarial-review_R*.md')
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：SA 已修正後可進 PG" -Encoding UTF8
     Set-Content $sp "## 5. 驗收條件`n- [ ] x`n`n**路線**：四角色，**高風險**：是，外部系統：無，理由：粗體也認" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 粗體「**高風險**：是」也認得" ($r.Code -eq 0 -and $r.Out -match 'risk=high')

@@ -419,10 +419,25 @@ if ($isDownstream -and -not $Skip -and $route -in @('四角色', 'PM端已完成
 # 結果寫 sa/adversarial-review*.md，要有「對抗結論：」一行，且每條問題都處理完（已拍板／已查證／已轉單／已修正，或寫「無問題」）。
 $riskNote = ''
 if ($risk -eq '是' -and $isDownstream) {
-    $adv = @(Get-ChildItem -LiteralPath (Join-Path $resolvedCase 'sa') -Filter 'adversarial-review*.md' -File -ErrorAction SilentlyContinue)
-    $okAdv = $adv | Where-Object { $t = Get-Content -Raw -LiteralPath $_.FullName -Encoding UTF8; ($t -match '(?m)對抗結論\s*[:：]') -and ($t -match '已拍板|已查證|已轉單|已修正|無問題') } | Select-Object -First 1
+    # 2026-12-05（#2333 實例）：原本任一份有「對抗結論：」＋任一處理字眼就放行，結論寫「不通過」、或只剩舊輪檔也會過。
+    # 改成只看最新一輪（adversarial-review.md＝第 0 輪 < _R1 < _R1b < _R2，數字比大小；同輪看修改時間），
+    # 且檔內最後一個「對抗結論：」不可含「不通過」。
+    $adv = @(Get-ChildItem -LiteralPath (Join-Path $resolvedCase 'sa') -Filter 'adversarial-review*.md' -File -ErrorAction SilentlyContinue |
+        Sort-Object @{ Expression = { if ($_.BaseName -match '_R(\d+)([a-z]?)$') { [int]$Matches[1] } else { 0 } } },
+                    @{ Expression = { if ($_.BaseName -match '_R(\d+)([a-z]?)$') { $Matches[2] } else { '' } } },
+                    @{ Expression = { $_.LastWriteTimeUtc } })
+    $okAdv = $null; $advWhy = ''
+    if ($adv.Count) {
+        $latestAdv = $adv[-1]
+        $t = Get-Content -Raw -LiteralPath $latestAdv.FullName -Encoding UTF8
+        $concl = @([regex]::Matches($t, '(?m)^.*對抗結論\s*[:：](.*)$'))
+        if (-not $concl.Count) { $advWhy = "$($latestAdv.Name)（最新一輪）沒有「對抗結論：」" }
+        elseif ($concl[-1].Groups[1].Value -match '不通過') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論是「$($concl[-1].Groups[1].Value.Trim())」——SA 修正後要再派全新子代理跑下一輪（adversarial-review_R{n+1}.md）" }
+        elseif ($t -notmatch '已拍板|已查證|已轉單|已修正|無問題|通過') { $advWhy = "$($latestAdv.Name)（最新一輪）問題還沒處理完（已拍板／已查證／已轉單／已修正／無問題）" }
+        else { $okAdv = $latestAdv }
+    }
     if (-not $okAdv) {
-        $why = if ($adv.Count) { "$($adv[0].Name) 沒有「對抗結論：」或問題還沒處理完（已拍板／已查證／已轉單／已修正／無問題）" } else { "缺 sa/adversarial-review.md" }
+        $why = if ($adv.Count) { $advWhy } else { "缺 sa/adversarial-review.md" }
         Write-Error "GRILL_GATE=fail role=$Role risk=high: $why。高風險案在 SA 之後、派 PG 前要派全新子代理（不可 fork）挑 SA 的錯（AGENTS.md「案件路線」）"
         exit 11
     }
