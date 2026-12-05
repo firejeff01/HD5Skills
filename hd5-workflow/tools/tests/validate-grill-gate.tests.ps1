@@ -204,6 +204,19 @@ foreach ($exe in @($selfExe)) {
     Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R10b.md') "# 對抗輪 R10b`nG-01 已修正`n對抗結論：通過" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag R10b 晚於 R10 ⇒ pass" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review_R10b\.md')
+    # R1-02（#2333 獨立驗收）：受阻／尚未通過／看不出通過與否都不可放行（內文有處理字眼也一樣）
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：受阻（缺 SQL 證據）" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 對抗結論「受阻」（內文有已查證）⇒ exit 11" ($r.Code -eq 11 -and $r.Out -match 'adversarial-review_R11')
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：尚未通過" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 對抗結論「尚未通過」⇒ exit 11" ($r.Code -eq 11)
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：見上表" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 對抗結論看不出通過與否 ⇒ exit 11" ($r.Code -eq 11)
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：通過（P2 2 列已知限制）" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag R11 通過（附註）⇒ pass" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review_R11\.md')
     Remove-Item (Join-Path $rc.Case 'sa\adversarial-review_R*.md')
     Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：SA 已修正後可進 PG" -Encoding UTF8
     Set-Content $sp "## 5. 驗收條件`n- [ ] x`n`n**路線**：四角色，**高風險**：是，外部系統：無，理由：粗體也認" -Encoding UTF8

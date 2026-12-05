@@ -432,7 +432,10 @@ if ($risk -eq '是' -and $isDownstream) {
         $t = Get-Content -Raw -LiteralPath $latestAdv.FullName -Encoding UTF8
         $concl = @([regex]::Matches($t, '(?m)^.*對抗結論\s*[:：](.*)$'))
         if (-not $concl.Count) { $advWhy = "$($latestAdv.Name)（最新一輪）沒有「對抗結論：」" }
-        elseif ($concl[-1].Groups[1].Value -match '不通過') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論是「$($concl[-1].Groups[1].Value.Trim())」——SA 修正後要再派全新子代理跑下一輪（adversarial-review_R{n+1}.md）" }
+        # 2026-12-05 R1-02（#2333 獨立驗收）：只排除字面「不通過」不夠——「受阻（缺 X）」「尚未通過」「待確認」也會放行。
+        # 結論值先擋否定／未完成字眼，再要求明確的成功字眼（通過／無問題／可進／可用），看不出來的格式一律擋。
+        elseif ($concl[-1].Groups[1].Value -match '不通過|未通過|尚未|受阻|待確認|待補|待修|待決|缺|不可|不能|暫停|中止') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論是「$($concl[-1].Groups[1].Value.Trim())」——不是通過；SA 修正後要再派全新子代理跑下一輪（adversarial-review_R{n+1}.md）" }
+        elseif ($concl[-1].Groups[1].Value -notmatch '通過|無問題|可進|可用') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論「$($concl[-1].Groups[1].Value.Trim())」看不出是否通過——請寫「對抗結論：通過」或「對抗結論：不通過（P0 n／P1 n／P2 n）」" }
         elseif ($t -notmatch '已拍板|已查證|已轉單|已修正|無問題|通過') { $advWhy = "$($latestAdv.Name)（最新一輪）問題還沒處理完（已拍板／已查證／已轉單／已修正／無問題）" }
         else { $okAdv = $latestAdv }
     }
