@@ -432,10 +432,10 @@ if ($risk -eq '是' -and $isDownstream) {
         $t = Get-Content -Raw -LiteralPath $latestAdv.FullName -Encoding UTF8
         $concl = @([regex]::Matches($t, '(?m)^.*對抗結論\s*[:：](.*)$'))
         if (-not $concl.Count) { $advWhy = "$($latestAdv.Name)（最新一輪）沒有「對抗結論：」" }
-        # 2026-12-05 R1-02（#2333 獨立驗收）：只排除字面「不通過」不夠——「受阻（缺 X）」「尚未通過」「待確認」也會放行。
-        # 結論值先擋否定／未完成字眼，再要求明確的成功字眼（通過／無問題／可進／可用），看不出來的格式一律擋。
-        elseif ($concl[-1].Groups[1].Value -match '不通過|未通過|尚未|受阻|待確認|待補|待修|待決|缺|不可|不能|暫停|中止') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論是「$($concl[-1].Groups[1].Value.Trim())」——不是通過；SA 修正後要再派全新子代理跑下一輪（adversarial-review_R{n+1}.md）" }
-        elseif ($concl[-1].Groups[1].Value -notmatch '通過|無問題|可進|可用') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論「$($concl[-1].Groups[1].Value.Trim())」看不出是否通過——請寫「對抗結論：通過」或「對抗結論：不通過（P0 n／P1 n／P2 n）」" }
+        # 2026-12-05 R1-02（#2333 獨立驗收 R1b、R2）：黑名單擋不完（「未能通過」「不予通過」「有條件通過」都含「通過」）。
+        # 改白名單（使用者 12-05 拍板）：結論值去掉 Markdown 標記後，必須以「通過」或「無問題」開頭，後面只能接結束或附註（括號、標點、空白）。
+        # 舊的自由格式（有條件通過／需修正後可用／部分推翻…）一律擋：條件處理完後補一行「對抗結論：通過（…）」。
+        elseif (($concl[-1].Groups[1].Value -replace '[\*`_]', '').Trim() -notmatch '^(通過|無問題)($|[\s（(，,；;。:：])') { $advWhy = "$($latestAdv.Name)（最新一輪）對抗結論是「$($concl[-1].Groups[1].Value.Trim())」——不是「通過」或「無問題」開頭。未通過：SA 修正後再派全新子代理跑下一輪（adversarial-review_R{n+1}.md）；舊格式（有條件通過、需修正後可用…）：確認條件都處理完後，在檔尾補一行「對抗結論：通過（條件已處理：…）」" }
         elseif ($t -notmatch '已拍板|已查證|已轉單|已修正|無問題|通過') { $advWhy = "$($latestAdv.Name)（最新一輪）問題還沒處理完（已拍板／已查證／已轉單／已修正／無問題）" }
         else { $okAdv = $latestAdv }
     }

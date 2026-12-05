@@ -188,7 +188,7 @@ foreach ($exe in @($selfExe)) {
     Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：待修`n對抗結論：" -Encoding UTF8
     $r = Run @('-Role', 'qa', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 對抗輪問題還沒處理完 ⇒ exit 11" ($r.Code -eq 11)
-    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：SA 已修正後可進 PG" -Encoding UTF8
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：通過（A1 已修正）" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 對抗輪處理完 ⇒ pass 並列出檔名" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review\.md')
     # 2026-12-05（#2333）：結論「不通過」、或最新一輪不通過時舊輪檔不可放行
@@ -217,8 +217,20 @@ foreach ($exe in @($selfExe)) {
     Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：通過（P2 2 列已知限制）" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag R11 通過（附註）⇒ pass" ($r.Code -eq 0 -and $r.Out -match 'adversarial=sa/adversarial-review_R11\.md')
+    # R2（#2333 獨立驗收）：白名單——含「通過」但不是通過的寫法都要擋
+    foreach ($bad in @('未能通過', '不予通過', '有條件通過（須先處理 P1 4 條）', 'SA 結論需修正後可用', '**不通過**')) {
+        Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已查證`n對抗結論：$bad" -Encoding UTF8
+        $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+        Check "$tag 🔴 對抗結論「$bad」⇒ exit 11" ($r.Code -eq 11)
+    }
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`nH-01 已修正`n對抗結論：**通過**，R1 的 P1 已修正" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag R11「**通過**，附註」⇒ pass" ($r.Code -eq 0)
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review_R11.md') "# 對抗輪 R11`n無問題`n對抗結論：無問題" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag R11「無問題」⇒ pass" ($r.Code -eq 0)
     Remove-Item (Join-Path $rc.Case 'sa\adversarial-review_R*.md')
-    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：SA 已修正後可進 PG" -Encoding UTF8
+    Set-Content (Join-Path $rc.Case 'sa\adversarial-review.md') "# 對抗輪`nA1 SQL 聚合錯誤：已修正（改 CTE）`n對抗結論：通過（A1 已修正）" -Encoding UTF8
     Set-Content $sp "## 5. 驗收條件`n- [ ] x`n`n**路線**：四角色，**高風險**：是，外部系統：無，理由：粗體也認" -Encoding UTF8
     $r = Run @('-Role', 'backend', '-CasePath', $rc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 粗體「**高風險**：是」也認得" ($r.Code -eq 0 -and $r.Out -match 'risk=high')
