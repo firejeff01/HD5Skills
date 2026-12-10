@@ -36,6 +36,9 @@
      要有一行「前提檢查 R{最近那一輪}：…」⇒ 否則警告（不擋）。
   1e. 設計形狀（2026-11-28，路線＝四角色／PM 端已完成，-Role 實作角色|qa；-Skip 時一起跳過）：sa/grill-*.md 要有標題含「設計形狀」的小節，
      內有已拍板／已查證／已轉單或 N/A ⇒ 否則警告（不擋）。依據：hd5-grill 第三節第十分支只寫在 skill，子代理很少讀 skills。
+  1h. 雛形畫面（2026-12-10，-Role 實作角色|qa；-Skip 時一起跳過）：需求有雛形（spec_*.md 提到雛形／雛型／示意圖／理想圖／mockup／prototype，
+     或 case_spec_content/（不含 related/）、pm/ 有這類檔名；spec 寫「雛形：無」視為沒有）⇒ sa/prototype-screens.md 要有表頭含「雛形出處」「分類」的表、
+     至少一列、每列分類是 本單做／別單做／拍板不做 ⇒ 否則警告（不擋）。依據：ISRM #1122 SA 與派工單都沒引用雛形，手測退兩次。
   2. 功能地圖閘（2026-11-22，僅 -Role 實作角色|qa）：
      - 本案動到的功能要標成 `@功能:<編號>`，可寫在：sa/*.feature、sa/*.md（小問題路線的 bug-analysis）、
        case_spec_content/spec_*.md、pg/*.md。
@@ -50,7 +53,7 @@
   & ./validate-grill-gate.ps1 -Role backend -CasePath AI_Service/spec/<舊案> -SkipRoute "11-23 前已進 PG" -Skip
   exit 碼：0 通過｜1 角色不認得｜2～4 質詢紀錄｜5～7 功能地圖｜8 沒寫路線｜9 有路線又 -Skip｜10 小問題缺 SA 分析｜
            11 沒標高風險或高風險缺對抗輪｜12 grill 紀錄還有待拍板題｜13 PM 問卷沒有回收答覆
-           警告（不改 exit 碼，stdout 印「grill-gate 警告：…」）：沒寫外部系統｜外部系統＝有但樣本表缺或不齊｜新規則退回缺驗收回合質詢｜SA 缺設計形狀小節｜小問題沒寫逃逸｜同一根因連兩輪沒寫前提檢查
+           警告（不改 exit 碼，stdout 印「grill-gate 警告：…」）：沒寫外部系統｜外部系統＝有但樣本表缺或不齊｜新規則退回缺驗收回合質詢｜SA 缺設計形狀小節｜需求有雛形但缺畫面清單或分類沒定｜小問題沒寫逃逸｜同一根因連兩輪沒寫前提檢查
 #>
 [CmdletBinding()]
 param(
@@ -411,6 +414,60 @@ if ($isDownstream -and -not $Skip -and $route -in @('四角色', 'PM端已完成
     else {
         $gateWarnings += ("設計形狀：sa/grill-*.md 沒有收斂的「設計形狀」小節" + $(if ($shapeBad.Count) { "（小節裡沒有已拍板／已查證／已轉單或 N/A：$($shapeBad -join '、')）" } else { '' }) +
             "。SA 設計質詢要回答第十分支：資料形狀、領域規則放哪、邊界、冪等、共用狀態、重新設計還是硬接、2～3 個備選方案；無關的項寫「N/A－理由」（hd5-grill 第三節第 1 條）")
+    }
+}
+
+# ── 1h. 雛形畫面（派實作／QA 前；-Skip 時一起跳過；2026-12-10）─────────────────────
+# 依據：ISRM #1122 工單寫明「畫面依雛型 v72」，SA 設計與 20 份派工單都沒引用，做出來的頁籤／選單／儀表板跟雛形不同，手測退兩次；
+# 舊規則只在站上關卡比雛形、SA 只在「PM 附件含雛形」時驗樣式名稱。只警告不擋：雛形畫得對不對、差異要不要做是需求判斷。
+# 需求有雛形＝spec_*.md 提到雛形／雛型／示意圖／理想圖／mockup／prototype，或 case_spec_content/（不含 related/ 引用工單）、pm/ 有這類檔名；
+# spec 寫「雛形：無」（雛型／示意圖同）視為沒有。有雛形 ⇒ sa/prototype-screens.md 要有表頭含「雛形出處」「分類」的表、至少一列、
+# 每列分類是 本單做／別單做／拍板不做（待需求方決定＝還沒定，照樣警告）。
+if ($isDownstream -and -not $Skip) {
+    $protoWord = '雛形|雛型|示意圖|理想圖|(?i:mock-?up|prototype)'
+    $protoNone = '(?m)^\s*(?:[-*]\s*)?(?:雛形|雛型|示意圖)\s*[:：]\s*(?:無|沒有|N/?A)'
+    $protoWhy = @(); $declaredNone = $false
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $resolvedCase 'case_spec_content') -Filter 'spec_*.md' -File -ErrorAction SilentlyContinue)) {
+        $st = Get-Content -Raw -LiteralPath $f.FullName -Encoding UTF8
+        if ($st -match $protoNone) { $declaredNone = $true; continue }
+        if ($st -match $protoWord) { $protoWhy += "case_spec_content/$($f.Name) 提到「$($Matches[0])」" }
+    }
+    foreach ($d in @('case_spec_content', 'pm')) {
+        $root = Join-Path $resolvedCase $d
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        foreach ($pf in @(Get-ChildItem -LiteralPath $root -File -Recurse -ErrorAction SilentlyContinue |
+                Where-Object { $_.FullName.Substring($root.Length) -notmatch '^[\\/]related[\\/]' -and $_.Name -match "$protoWord|理想_|(?i:^proto_)" })) {
+            $protoWhy += "$d$($pf.FullName.Substring($root.Length) -replace '\\', '/')"
+        }
+    }
+    if ($declaredNone) { $grillNote += ' prototype=none' }
+    elseif ($protoWhy.Count) {
+        $psPath = Join-Path $resolvedCase 'sa\prototype-screens.md'
+        $psWhy = ''
+        if (-not (Test-Path -LiteralPath $psPath)) { $psWhy = '缺 sa/prototype-screens.md' }
+        else {
+            $rows = @(); $catIdx = -1; $inTable = $false
+            foreach ($line in @(Get-Content -LiteralPath $psPath -Encoding UTF8)) {
+                if (-not $line.TrimStart().StartsWith('|')) { $inTable = $false; continue }
+                $cells = @($line.Trim().Trim('|') -split '\|' | ForEach-Object { $_.Trim() })
+                if (-not $inTable) {
+                    if ($line -match '雛形出處' -and $line -match '分類') { $inTable = $true; $catIdx = [Array]::IndexOf($cells, ($cells | Where-Object { $_ -match '分類' } | Select-Object -First 1)) }
+                    continue
+                }
+                if ($cells[0] -match '^:?-{2,}') { continue }
+                $rows += , @($cells[0], $(if ($catIdx -ge 0 -and $catIdx -lt $cells.Count) { $cells[$catIdx] } else { '' }))
+            }
+            if ($catIdx -lt 0) { $psWhy = 'sa/prototype-screens.md 沒有表頭含「雛形出處」「分類」的表' }
+            elseif (-not $rows.Count) { $psWhy = 'sa/prototype-screens.md 的畫面表一列都沒有' }
+            else {
+                $badCat = @($rows | Where-Object { ($_[1] -replace '[\*`_]', '').Trim() -notmatch '^(本單做|別單做|拍板不做)' })
+                if ($badCat.Count) { $psWhy = "sa/prototype-screens.md 有 $($badCat.Count) 列分類還沒定（只認 本單做／別單做／拍板不做；待需求方決定的要列成待拍板題問到有答案）：$((@($badCat | Select-Object -First 5 | ForEach-Object { "$($_[0])＝$(if ($_[1]) { $_[1] } else { '空白' })" })) -join '、')" }
+            }
+        }
+        if ($psWhy) {
+            $gateWarnings += ("雛形畫面：需求有雛形（$((@($protoWhy | Select-Object -First 3)) -join '；')$(if ($protoWhy.Count -gt 3) { '…' })），但$psWhy。" +
+                "SA 要先列每個畫面對應雛形哪一頁、分類、與規格的差異，派工單每個畫面寫「照雛形 {出處}」（hd5-workflow「需求有雛形時」）；確定沒有雛形就在 spec_001.md 寫「雛形：無」")
+        } else { $grillNote += ' prototype-screens=ok' }
     }
 }
 

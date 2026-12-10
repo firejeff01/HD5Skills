@@ -404,6 +404,45 @@ foreach ($exe in @($selfExe)) {
     $r = Run @('-Role', 'backend', '-CasePath', $bc.Case, '-VerifyRoot', $realVerify)
     Check "$tag 小問題路線不要求設計形狀" ($r.Code -eq 0 -and $r.Out -notmatch '設計形狀')
 
+    Write-Host "--- $tag 雛形畫面清單（2026-12-10，只警告）---"
+    $ptc = New-Case "@功能:$existing"; $cases += $ptc
+    $ptSpec = Join-Path $ptc.Case 'case_spec_content\spec_001.md'
+    Add-Content $ptSpec "`n## 2. 業務背景`n畫面依 OT 儀表板示意圖 v72" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 spec 提到「示意圖」、沒有 sa/prototype-screens.md ⇒ 派實作印警告、不擋（exit 0）" ((Warned $r '雛形畫面') -and ($r.Out -replace '\s+', '') -match '缺sa/prototype-screens\.md' -and $r.Out -match 'GRILL_GATE=pass')
+    $r = Run @('-Role', 'sa', '-CasePath', $ptc.Case)
+    Check "$tag 派 SA 不看雛形畫面（那是 SA 自己要寫的）" ($r.Code -eq 0 -and $r.Out -notmatch '雛形畫面')
+    $psf = Join-Path $ptc.Case 'sa\prototype-screens.md'
+    $psHead = "# 雛形畫面清單`n`n| 畫面 | 雛形出處 | 分類 | 與規格的差異 |`n|---|---|---|---|"
+    Set-Content $psf "$psHead`n| 儀表板首頁 | proto_v72.html 第 2 頁 | 本單做 | 無 |`n| 匯出頁 | proto_v72.html 第 5 頁 | **別單做** | #1130 做 |" -Encoding UTF8
+    $r = Run @('-Role', 'qa', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 畫面清單每列分類已定（含粗體）⇒ 沒警告（prototype-screens=ok）" ($r.Code -eq 0 -and $r.Out -match 'prototype-screens=ok' -and $r.Out -notmatch 'grill-gate 警告')
+    Add-Content $psf "| 年度頁籤 | proto_v72.html 第 3 頁 | 待需求方決定 | 本文沒提 ⇒ Q-05 |`n| 設定頁 | proto_v72.html 第 7 頁 |  | |" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 有列分類是「待需求方決定」或空白 ⇒ 警告點名畫面與列數" ((Warned $r '雛形畫面') -and ($r.Out -replace '\s+', '') -match '有2列分類還沒定' -and ($r.Out -replace '\s+', '') -match '年度頁籤＝待需求方決定' -and ($r.Out -replace '\s+', '') -match '設定頁＝空白')
+    Set-Content $psf "| 畫面 | 出處 |`n|---|---|`n| 首頁 | p2 |" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 清單沒有「雛形出處／分類」表頭 ⇒ 警告" ((Warned $r '雛形畫面') -and ($r.Out -replace '\s+', '') -match '沒有表頭含')
+    Set-Content $psf $psHead -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 只有表頭、一列都沒有 ⇒ 警告" ((Warned $r '雛形畫面') -and ($r.Out -replace '\s+', '') -match '一列都沒有')
+    $r = Run @('-Role', 'close', '-CasePath', $ptc.Case)
+    Check "$tag 結案時雛形畫面警告還沒處理 ⇒ exit 17" ($r.Code -eq 17 -and $r.Out -match '雛形畫面')
+    Add-Content $ptSpec "`n雛形：無（v72 是別案的，與本單無關）" -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $ptc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag spec 寫「雛形：無」⇒ 不警告（prototype=none）" ($r.Code -eq 0 -and $r.Out -match 'prototype=none' -and $r.Out -notmatch '雛形畫面')
+    $pfc = New-Case "@功能:$existing"; $cases += $pfc
+    New-Item -ItemType Directory -Force (Join-Path $pfc.Case 'case_spec_content\related\1999') | Out-Null
+    Set-Content (Join-Path $pfc.Case 'case_spec_content\related\1999\理想_1.png') 'x' -Encoding UTF8
+    $r = Run @('-Role', 'backend', '-CasePath', $pfc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 只有 related/（引用工單脈絡）裡有理想圖檔 ⇒ 不算本案雛形、不警告" ($r.Code -eq 0 -and $r.Out -notmatch '雛形畫面')
+    Set-Content (Join-Path $pfc.Case 'case_spec_content\理想_1_模組設定.png') 'x' -Encoding UTF8
+    Set-Content (Join-Path $pfc.Case 'pm\proto_2333.html') '<html></html>' -Encoding UTF8
+    $r = Run @('-Role', 'qa', '-CasePath', $pfc.Case, '-VerifyRoot', $realVerify)
+    Check "$tag 🔴 spec 沒提、但 case_spec_content／pm 有「理想_」「proto_」檔 ⇒ 警告並點名檔案" ((Warned $r '雛形畫面') -and ($r.Out -replace '\s+', '') -match '理想_1_模組設定\.png' -and ($r.Out -replace '\s+', '') -match 'pm/proto_2333\.html')
+    $r = Run @('-Role', 'backend', '-CasePath', $pfc.Case, '-SkipRoute', '舊案', '-Skip', '-VerifyRoot', $realVerify)
+    Check "$tag 舊案 -SkipRoute＋-Skip ⇒ 不看雛形畫面" ($r.Code -eq 0 -and $r.Out -notmatch '雛形畫面')
+
     Write-Host "--- $tag 警告摘要與編號（2026-11-28）---"
     $wsc = New-Case "@功能:$existing"; $cases += $wsc
     Set-Content (Join-Path $wsc.Case 'case_spec_content\spec_001.md') "路線：四角色，高風險：否，理由：沒寫外部系統" -Encoding UTF8
